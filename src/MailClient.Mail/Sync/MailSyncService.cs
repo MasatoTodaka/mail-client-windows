@@ -15,11 +15,15 @@ public sealed class MailSyncService(
     Func<IImapAccountClient> imapClientFactory) : IMailSyncService
 {
     private const int RecentHeaderCount = 50;
+    // Per sync; a larger gap is closed over the following ones.
+    private const int MissingHeaderCount = 500;
     private const int ReceivedDateBackfillBatchSize = 500;
 
     private readonly ConcurrentDictionary<Guid, ImapIdleWatcher> _watchers = new();
+    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _folderGates = new();
 
     public event EventHandler<MessageArrivedEventArgs>? MessageArrived;
+    public event EventHandler<FolderSyncedEventArgs>? FolderSynced;
     public event EventHandler<SyncProgressEventArgs>? SyncProgressChanged;
     public event EventHandler<FolderCountsChangedEventArgs>? FolderCountsChanged;
 
@@ -62,6 +66,25 @@ public sealed class MailSyncService(
         if (depth == SyncDepth.Full)
             throw new NotSupportedException("SyncDepth.Full は未実装です。ExtendBackward で少しずつ過去のメールを読み込んでください。");
 
+        // One at a time per folder: opening the inbox while new mail is coming in would otherwise
+        // have two syncs adding the same messages.
+        var gate = _folderGates.GetOrAdd(folderId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            await SyncFolderCoreAsync(folderId, depth, ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        if (depth == SyncDepth.RecentOnly)
+            FolderSynced?.Invoke(this, new FolderSyncedEventArgs(folderId));
+    }
+
+    private async Task SyncFolderCoreAsync(Guid folderId, SyncDepth depth, CancellationToken ct)
+    {
         var folder = await folderStore.GetByIdAsync(folderId, ct)
             ?? throw new InvalidOperationException($"フォルダが見つかりません: {folderId}");
         if (folder.ImapFullName is null)
@@ -94,9 +117,23 @@ public sealed class MailSyncService(
             using var client = imapClientFactory();
             await client.ConnectAsync(account, password, ct);
             var (uidValidity, uidNext) = await client.SelectFolderAsync(folder.ImapFullName, ct);
-            var headers = await client.FetchHeadersAsync(folder.ImapFullName, fromUid, toUid, maxCount: RecentHeaderCount, ct);
 
-            foreach (var header in headers)
+            // Read before asking the server, so that a message the Outbox moves into this folder
+            // in between can't look like one the server no longer has.
+            var known = depth == SyncDepth.RecentOnly
+                ? await messageStore.GetRefsByServerFolderAsync(folder.Id, ct)
+                : [];
+            var headers = await client.FetchHeadersAsync(folder.ImapFullName, fromUid, toUid, maxCount: RecentHeaderCount, ct);
+            var (vanished, missing) = depth == SyncDepth.RecentOnly
+                ? await CompareAsync(client, folder.ImapFullName, known, headers, ct)
+                : ([], []);
+
+            var vanishedById = vanished.Where(m => m.MessageId is not null).ToLookup(m => m.MessageId);
+            var knownById = known.ToDictionary(m => m.Id);
+            var isInbox = folder.SpecialUse == MailFolderSpecialUse.Inbox
+                || string.Equals(folder.ImapFullName, "INBOX", StringComparison.OrdinalIgnoreCase);
+
+            foreach (var (header, isRecent) in headers.Select(h => (h, true)).Concat(missing.Select(h => (h, false))))
             {
                 var existing = await messageStore.GetByUidAsync(folder.Id, header.Uid, ct);
                 if (existing is not null && existing.MessageId != header.MessageId)
@@ -110,21 +147,42 @@ public sealed class MailSyncService(
                     existing = null;
                 }
 
+                // The same message under a UID that is gone: keep it, along with its body.
+                if (existing is null && header.MessageId is not null && vanishedById[header.MessageId].FirstOrDefault() is { } same)
+                {
+                    await messageStore.SetServerLocationAsync(same.Id, folder.Id, header.Uid, ct);
+                    existing = await messageStore.GetByIdAsync(same.Id, ct);
+                }
+
                 var toSave = Reconcile(header, folder.Id, existing);
+
+                // Marked read or flagged here without the server's answer reflecting it yet: still
+                // queued, or done while this sync was running. Ours is the newer state.
+                if (existing is not null && knownById.TryGetValue(existing.Id, out var before)
+                    && (before.AreFlagsPending || (before.IsRead, before.IsFlagged) != (existing.IsRead, existing.IsFlagged)))
+                    (toSave.IsRead, toSave.IsFlagged) = (existing.IsRead, existing.IsFlagged);
+
                 await messageStore.SaveAsync(toSave, ct);
 
-                // Only RecentOnly syncs represent genuinely new mail; ExtendBackward is the user
-                // deliberately paging into history and must not trigger arrival notifications.
-                if (existing is null && depth == SyncDepth.RecentOnly)
+                // Only the newest messages of a RecentOnly sync represent genuinely new mail;
+                // ExtendBackward is the user deliberately paging into history.
+                if (existing is null && isRecent && isInbox && depth == SyncDepth.RecentOnly)
                     MessageArrived?.Invoke(this, new MessageArrivedEventArgs(toSave));
             }
+
+            // Ones that got a new UID above no longer match their reference and stay.
+            var removedAny = false;
+            foreach (var message in vanished)
+                removedAny |= await RemoveVanishedAsync(message, folder.Id, ct);
 
             await client.DisconnectAsync();
 
             // New mail can shift what counts as "今日" even without a flag/read change, so
             // refresh that badge here rather than only on account reconnect.
-            if (depth == SyncDepth.RecentOnly && headers.Count > 0)
+            if (depth == SyncDepth.RecentOnly && (headers.Count > 0 || removedAny))
                 await RefreshTodayFolderCountAsync(account.Id, ct);
+            if (removedAny)
+                await RefreshFlaggedFolderCountAsync(account.Id, ct);
 
             // Reflects all locally-known messages for the folder (grows as ExtendBackward pages
             // further back), not the server's true folder total — full-history tracking would
@@ -157,6 +215,51 @@ public sealed class MailSyncService(
             SyncProgressChanged?.Invoke(this, new SyncProgressEventArgs(account.Id, folder.Id, $"同期エラー: {ex.Message}", isComplete: true));
             throw;
         }
+    }
+
+    // Vanished: known here, but no longer in the folder on the server (deleted or moved on another
+    // device). Missing: headers of messages within the range already loaded that aren't known here
+    // (more new mail than one sync fetches, or moved in with an older UID than the recent ones).
+    private static async Task<(IReadOnlyList<LocalMessageRef> Vanished, IReadOnlyList<MailMessage> Missing)> CompareAsync(
+        IImapAccountClient client, string imapFullName, IReadOnlyList<LocalMessageRef> known,
+        IReadOnlyList<MailMessage> recent, CancellationToken ct)
+    {
+        if (known.Count == 0 || await client.ListUidsAsync(imapFullName, ct) is not { } listed)
+            return ([], []);
+
+        var onServer = listed.ToHashSet();
+        var here = known.Select(m => m.Uid).Concat(recent.Select(m => m.Uid)).ToHashSet();
+
+        // Anything older than the oldest loaded message is left to "もっと読み込む".
+        var oldest = here.Where(onServer.Contains).DefaultIfEmpty(uint.MaxValue).Min();
+        var missingUids = onServer.Where(uid => uid > oldest && !here.Contains(uid))
+            .OrderDescending().Take(MissingHeaderCount).ToList();
+
+        return (
+            // One the user has moved is the Outbox's to deal with.
+            known.Where(m => !m.IsMovePending && !onServer.Contains(m.Uid)).ToList(),
+            missingUids.Count == 0 ? [] : await client.FetchHeadersByUidAsync(imapFullName, missingUids, ct));
+    }
+
+    private async Task<bool> RemoveVanishedAsync(LocalMessageRef vanished, Guid folderId, CancellationToken ct)
+    {
+        var message = await messageStore.GetByIdAsync(vanished.Id, ct);
+        if (message is null || !await messageStore.DeleteVanishedAsync(vanished, folderId, ct))
+            return false;
+
+        foreach (var path in new[] { message.BodyTextPath, message.BodyHtmlPath })
+        {
+            try
+            {
+                if (path is not null)
+                    File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Only a leftover cache file.
+            }
+        }
+        return true;
     }
 
     public async Task SyncAllFolderCountsAsync(Guid accountId, CancellationToken ct)

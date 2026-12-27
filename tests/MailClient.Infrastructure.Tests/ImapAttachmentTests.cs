@@ -110,6 +110,18 @@ public sealed class ImapAttachmentTests
     }
 
     [Fact]
+    public async Task ListUids_IsOnlyTrustedWhenItMatchesTheMessageCount()
+    {
+        using (var server = new ScriptedImapServer("id@x"))
+        using (var client = await server.ConnectAsync())
+            Assert.Equal([7u], await client.ListUidsAsync("INBOX", default));
+
+        using (var server = new ScriptedImapServer("id@x") { AllUids = "" })
+        using (var client = await server.ConnectAsync())
+            Assert.Null(await client.ListUidsAsync("INBOX", default));
+    }
+
+    [Fact]
     public async Task Move_WorksAfterALookup_AndReturnsTheNewUid()
     {
         using var server = new ScriptedImapServer("id@x");
@@ -129,6 +141,7 @@ public sealed class ImapAttachmentTests
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly string _messageId;
+        public string AllUids { get; init; } = " 7";
 
         public ScriptedImapServer(string messageId)
         {
@@ -172,6 +185,8 @@ public sealed class ImapAttachmentTests
                 else if (command.Contains("BODYSTRUCTURE"))
                     await writer.WriteLineAsync(
                         $"* 1 FETCH (UID 7 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\") BODYSTRUCTURE ({Structure} \"mixed\" (\"boundary\" \"m\") NIL NIL NIL))");
+                else if (command.StartsWith("UID SEARCH") && command.EndsWith(" ALL"))
+                    await writer.WriteLineAsync("* SEARCH" + AllUids);
                 else if (command.StartsWith("UID SEARCH"))
                     await writer.WriteLineAsync(command.Contains("moved@x") ? "* SEARCH 8 9" : "* SEARCH");
                 else if (command.StartsWith("UID FETCH 8")) // 8 only contains the id searched for

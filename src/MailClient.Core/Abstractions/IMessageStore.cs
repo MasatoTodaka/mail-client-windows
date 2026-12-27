@@ -47,6 +47,13 @@ public interface IMessageStore
     Task SetServerLocationAsync(Guid id, Guid serverFolderId, uint uid, CancellationToken ct);
     Task UpdateDateAsync(Guid messageId, DateTimeOffset date, CancellationToken ct);
     Task DeleteAsync(Guid id, CancellationToken ct);
+
+    // Every message located in the folder on the server, including ones the user has moved away.
+    Task<IReadOnlyList<LocalMessageRef>> GetRefsByServerFolderAsync(Guid folderId, CancellationToken ct);
+
+    // Deletes a message that is gone from the server, unless it has been moved since the
+    // reference was read. Returns whether it was deleted.
+    Task<bool> DeleteVanishedAsync(LocalMessageRef message, Guid folderId, CancellationToken ct);
     Task SetReadAsync(Guid id, bool isRead, CancellationToken ct);
     Task SetFlaggedAsync(Guid id, bool isFlagged, CancellationToken ct);
 }

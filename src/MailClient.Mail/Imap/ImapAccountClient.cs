@@ -109,17 +109,17 @@ public sealed class ImapAccountClient : IImapAccountClient
         return result;
     }
 
+    private const MessageSummaryItems HeaderItems =
+        MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.Flags
+            | MessageSummaryItems.Size | MessageSummaryItems.BodyStructure | MessageSummaryItems.References
+            | MessageSummaryItems.InternalDate;
+
     public async Task<IReadOnlyList<MailMessage>> FetchHeadersAsync(
         string imapFullName, uint fromUid, uint? toUid, int maxCount, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
         if (!folder.IsOpen)
             await folder.OpenAsync(FolderAccess.ReadOnly, ct);
-
-        const MessageSummaryItems items =
-            MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.Flags
-                | MessageSummaryItems.Size | MessageSummaryItems.BodyStructure | MessageSummaryItems.References
-                | MessageSummaryItems.InternalDate;
 
         // Only the newest maxCount messages in the range are wanted, so pick those out *before*
         // the expensive ENVELOPE/BODYSTRUCTURE fetch. Fetching the whole range and trimming
@@ -131,7 +131,7 @@ public sealed class ImapAccountClient : IImapAccountClient
             // the newest N messages. No UID round-trip needed.
             if (folder.Count == 0)
                 return [];
-            summaries = await folder.FetchAsync(Math.Max(0, folder.Count - maxCount), -1, items, ct);
+            summaries = await folder.FetchAsync(Math.Max(0, folder.Count - maxCount), -1, HeaderItems, ct);
         }
         else
         {
@@ -144,7 +144,7 @@ public sealed class ImapAccountClient : IImapAccountClient
             var newest = uidsInRange.OrderByDescending(u => u.Id).Take(maxCount).ToList();
             if (newest.Count == 0)
                 return [];
-            summaries = await folder.FetchAsync(newest, items, ct);
+            summaries = await folder.FetchAsync(newest, HeaderItems, ct);
         }
 
         return summaries
@@ -152,6 +152,27 @@ public sealed class ImapAccountClient : IImapAccountClient
             .Take(maxCount)
             .Select(MapSummary)
             .ToList();
+    }
+
+    public async Task<IReadOnlyList<MailMessage>> FetchHeadersByUidAsync(
+        string imapFullName, IReadOnlyCollection<uint> uids, CancellationToken ct)
+    {
+        var folder = await _client.GetFolderAsync(imapFullName, ct);
+        if (!folder.IsOpen)
+            await folder.OpenAsync(FolderAccess.ReadOnly, ct);
+
+        var summaries = await folder.FetchAsync(uids.Select(uid => new UniqueId(uid)).ToList(), HeaderItems, ct);
+        return summaries.Select(MapSummary).ToList();
+    }
+
+    public async Task<IReadOnlyCollection<uint>?> ListUidsAsync(string imapFullName, CancellationToken ct)
+    {
+        var folder = await _client.GetFolderAsync(imapFullName, ct);
+        if (!folder.IsOpen)
+            await folder.OpenAsync(FolderAccess.ReadOnly, ct);
+
+        var uids = (await folder.SearchAsync(SearchQuery.All, ct)).Select(uid => uid.Id).ToHashSet();
+        return uids.Count == folder.Count ? uids : null;
     }
 
     public async Task<uint?> FindUidAsync(string imapFullName, MailMessage message, CancellationToken ct)
