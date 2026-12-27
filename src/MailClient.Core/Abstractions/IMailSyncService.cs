@@ -5,7 +5,7 @@ namespace MailClient.Core.Abstractions;
 
 public enum SyncDepth
 {
-    RecentOnly,    // e.g. most recent ~50 headers
+    RecentOnly,    // most recent ~50 headers, plus whatever was added or removed further back
     ExtendBackward, // next page further into history
     Full,
 }
@@ -38,7 +38,12 @@ public interface IMailSyncService
     Task StartLiveUpdatesAsync(Guid accountId, CancellationToken ct);
     Task StopLiveUpdatesAsync(Guid accountId);
 
+    // New mail in the inbox only: what turns up in other folders was put there by the user (on
+    // another device) or a server-side rule, and must not be announced or filed again.
     event EventHandler<MessageArrivedEventArgs>? MessageArrived;
+
+    // The folder's local messages now match the server (after SyncDepth.RecentOnly).
+    event EventHandler<FolderSyncedEventArgs>? FolderSynced;
     event EventHandler<SyncProgressEventArgs>? SyncProgressChanged;
     event EventHandler<FolderCountsChangedEventArgs>? FolderCountsChanged;
 }

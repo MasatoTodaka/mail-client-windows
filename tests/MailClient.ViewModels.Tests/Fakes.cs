@@ -28,6 +28,8 @@ internal sealed class FakeMessageStore : IMessageStore
     public Task SetServerLocationAsync(Guid id, Guid serverFolderId, uint uid, CancellationToken ct) => throw new NotImplementedException();
     public Task UpdateDateAsync(Guid messageId, DateTimeOffset date, CancellationToken ct) => throw new NotImplementedException();
     public Task DeleteAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
+    public Task<IReadOnlyList<LocalMessageRef>> GetRefsByServerFolderAsync(Guid folderId, CancellationToken ct) => throw new NotImplementedException();
+    public Task<bool> DeleteVanishedAsync(LocalMessageRef message, Guid folderId, CancellationToken ct) => throw new NotImplementedException();
     public Task SetReadAsync(Guid id, bool isRead, CancellationToken ct) => throw new NotImplementedException();
     public Task SetFlaggedAsync(Guid id, bool isFlagged, CancellationToken ct) => throw new NotImplementedException();
 }
@@ -55,6 +57,7 @@ internal sealed class FakeMailSyncService : IMailSyncService
     public Task StopLiveUpdatesAsync(Guid accountId) => Task.CompletedTask;
 
     public event EventHandler<MessageArrivedEventArgs>? MessageArrived;
+    public event EventHandler<FolderSyncedEventArgs>? FolderSynced;
     public event EventHandler<SyncProgressEventArgs>? SyncProgressChanged;
     public event EventHandler<FolderCountsChangedEventArgs>? FolderCountsChanged;
 }

@@ -12,8 +12,8 @@ namespace MailClient.ViewModels.Shell;
 // M4: loads (and, on first view, synchronizes) the selected folder's most recent headers.
 // M5: reports which message the user opened, and can be told to refresh (e.g. after the
 // reading pane marks a message read) so the list's unread styling stays in sync.
-// M8: also refreshes automatically when IMAP IDLE/polling reports a new message for whichever
-// folder is currently displayed.
+// M8: also refreshes automatically whenever the folder currently displayed has been synchronized,
+// be it because it was opened or because IMAP IDLE/polling reported a change.
 public sealed partial class MessageListViewModel : ViewModelBase
 {
     private const int PageSize = 200;
@@ -45,7 +45,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
         _uiDispatcher = uiDispatcher;
         _messageActions = messageActions;
         _senderLogoService = senderLogoService;
-        _syncService.MessageArrived += OnMessageArrived;
+        _syncService.FolderSynced += OnFolderSynced;
     }
 
     public ObservableCollection<MailMessage> Messages { get; } = [];
@@ -73,13 +73,20 @@ public sealed partial class MessageListViewModel : ViewModelBase
         {
             // "フラグ付き"/"今日" are virtual aggregates (no ImapFullName) — there's nothing to
             // sync from IMAP directly; they just reflect locally-known messages.
-            if (!IsVirtualFolder(folder) && folder.LastSyncedAt is null)
+            var isFirstView = folder.LastSyncedAt is null;
+            if (!IsVirtualFolder(folder) && isFirstView)
                 await _syncService.SyncFolderAsync(folder.Id, SyncDepth.RecentOnly, CancellationToken.None);
 
             var messages = await LoadPageAsync(folder);
             ApplyMessages(messages);
             _ = PrefetchLogosAsync(messages);
             await UpdateCanLoadMoreAsync(folder);
+
+            // Only the inbox is watched live, so catch up with what happened to the folder since
+            // it was last opened. Not awaited: what is stored locally is already on screen, and
+            // OnFolderSynced updates it.
+            if (!IsVirtualFolder(folder) && !isFirstView)
+                _ = CatchUpAsync(folder);
         }
         catch (Exception ex)
         {
@@ -88,6 +95,18 @@ public sealed partial class MessageListViewModel : ViewModelBase
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    private async Task CatchUpAsync(MailFolder folder)
+    {
+        try
+        {
+            await _syncService.SyncFolderAsync(folder.Id, SyncDepth.RecentOnly, CancellationToken.None);
+        }
+        catch
+        {
+            // Offline: the stored messages stay as they are, which is not worth an error.
         }
     }
 
@@ -372,16 +391,12 @@ public sealed partial class MessageListViewModel : ViewModelBase
 
     // May fire from the IMAP IDLE watcher's background thread, so everything here — including
     // reading _currentFolder — must run after the hop back onto the UI thread.
-    private void OnMessageArrived(object? sender, MessageArrivedEventArgs e)
+    private void OnFolderSynced(object? sender, FolderSyncedEventArgs e)
     {
         _uiDispatcher.Post(() =>
         {
-            if (_currentFolder is null)
-                return;
-
-            // New mail always belongs to "today", so the virtual "今日" view needs a refresh
-            // regardless of which real folder the message landed in.
-            if (e.Message.FolderId == _currentFolder.Id || _currentFolder.SpecialUse == MailFolderSpecialUse.Today)
+            // The virtual folders draw on every real one.
+            if (_currentFolder is { } folder && (e.FolderId == folder.Id || IsVirtualFolder(folder)))
                 _ = RefreshCurrentAsync();
         });
     }

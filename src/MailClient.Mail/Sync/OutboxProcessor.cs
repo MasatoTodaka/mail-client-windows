@@ -142,21 +142,21 @@ public sealed class OutboxProcessor(
         {
             newUid = await client.MoveAsync(await ImapNameAsync(message.ServerFolderId, ct), uid, target, ct)
                 ?? await client.FindUidAsync(target, message, ct);
-
-            if (newUid is null)
-            {
-                // Moved, but there is no telling which one it is over there. Forget it here; the
-                // next sync of that folder brings it back with its real UID.
-                await messageStore.DeleteAsync(message.Id, ct);
-                return;
-            }
         }
         else
         {
             // Not there any more. Fine if it already arrived, e.g. because the connection was
             // lost right after an earlier attempt.
-            newUid = await client.FindUidAsync(target, message, ct)
-                ?? throw new InvalidOperationException("サーバー上に移動するメールが見つかりません。");
+            newUid = await client.FindUidAsync(target, message, ct);
+        }
+
+        if (newUid is null)
+        {
+            // Either deleted on another device in the meantime, or moved without any telling which
+            // one it is over there. Forget it here; if it still exists, the next sync of its
+            // folder brings it back with its real UID.
+            await messageStore.DeleteAsync(message.Id, ct);
+            return;
         }
 
         await messageStore.SetServerLocationAsync(message.Id, message.FolderId, newUid.Value, ct);

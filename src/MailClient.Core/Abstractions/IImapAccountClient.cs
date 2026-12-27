@@ -25,6 +25,13 @@ public interface IImapAccountClient : IDisposable
     Task<IReadOnlyList<MailMessage>> FetchHeadersAsync(
         string imapFullName, uint fromUid, uint? toUid, int maxCount, CancellationToken ct);
 
+    Task<IReadOnlyList<MailMessage>> FetchHeadersByUidAsync(
+        string imapFullName, IReadOnlyCollection<uint> uids, CancellationToken ct);
+
+    // The UIDs of all messages in the folder. null = the answer doesn't add up to the number of
+    // messages the server reports, so nothing may be concluded from a UID missing in it.
+    Task<IReadOnlyCollection<uint>?> ListUidsAsync(string imapFullName, CancellationToken ct);
+
     // The message's UID in this folder: message.Uid if that really is this message, otherwise
     // wherever its Message-Id is found. null = not in this folder. To be asked before using a
     // stored UID, which may be out of date and belong to a different message by now.

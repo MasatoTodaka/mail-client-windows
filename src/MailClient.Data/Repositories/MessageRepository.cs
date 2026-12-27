@@ -335,6 +335,48 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task<IReadOnlyList<LocalMessageRef>> GetRefsByServerFolderAsync(Guid folderId, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT id, uid, message_id, server_folder_id IS NOT NULL, is_read, is_flagged,
+                EXISTS (SELECT 1 FROM outbox_actions o WHERE o.message_id = messages.id AND o.type IN (
+                    {(int)OutboxActionType.MarkRead}, {(int)OutboxActionType.MarkUnread},
+                    {(int)OutboxActionType.MarkFlagged}, {(int)OutboxActionType.MarkUnflagged}))
+            FROM messages
+            WHERE COALESCE(server_folder_id, folder_id) = $folderId;
+            """;
+        command.Parameters.AddWithValue("$folderId", folderId.ToString());
+
+        var refs = new List<LocalMessageRef>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            refs.Add(new LocalMessageRef(
+                Guid.Parse(reader.GetString(0)), (uint)reader.GetInt64(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3) != 0,
+                reader.GetInt64(4) != 0, reader.GetInt64(5) != 0, reader.GetInt64(6) != 0));
+        }
+        return refs;
+    }
+
+    public async Task<bool> DeleteVanishedAsync(LocalMessageRef message, Guid folderId, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM messages
+            WHERE id = $id AND uid = $uid AND folder_id = $folderId AND server_folder_id IS NULL;
+            """;
+        command.Parameters.AddWithValue("$id", message.Id.ToString());
+        command.Parameters.AddWithValue("$uid", message.Uid);
+        command.Parameters.AddWithValue("$folderId", folderId.ToString());
+        return await command.ExecuteNonQueryAsync(ct) > 0;
+    }
+
     public async Task UpdateDateAsync(Guid messageId, DateTimeOffset date, CancellationToken ct)
     {
         await using var connection = db.CreateConnection();
