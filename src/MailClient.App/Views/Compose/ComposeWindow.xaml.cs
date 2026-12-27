@@ -41,6 +41,9 @@ public sealed partial class ComposeWindow : Window
             ViewModel.RemoveAttachmentCommand.Execute(attachment);
     }
 
+    private string TotalText(long bytes) =>
+        $"合計 {AttachmentFiles.FormatSize(bytes)}（{ComposeViewModel.MaxAttachmentBytes / 1_000_000} MB まで）";
+
     private Visibility AttachmentsVisibility(int count) => count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
     private void OnCancelClick(object sender, RoutedEventArgs e) => Close();
