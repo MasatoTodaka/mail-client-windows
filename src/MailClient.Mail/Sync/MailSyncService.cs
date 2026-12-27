@@ -124,9 +124,9 @@ public sealed class MailSyncService(
                 ? await messageStore.GetRefsByServerFolderAsync(folder.Id, ct)
                 : [];
             var headers = await client.FetchHeadersAsync(folder.ImapFullName, fromUid, toUid, maxCount: RecentHeaderCount, ct);
-            var (vanished, missing) = depth == SyncDepth.RecentOnly
+            var (vanished, missing, changed) = depth == SyncDepth.RecentOnly
                 ? await CompareAsync(client, folder.ImapFullName, known, headers, ct)
-                : ([], []);
+                : ([], [], []);
 
             var vanishedById = vanished.Where(m => m.MessageId is not null).ToLookup(m => m.MessageId);
             var knownById = known.ToDictionary(m => m.Id);
@@ -175,13 +175,15 @@ public sealed class MailSyncService(
             foreach (var message in vanished)
                 removedAny |= await RemoveVanishedAsync(message, folder.Id, ct);
 
+            await messageStore.ApplyServerStatesAsync(changed, ct);
+
             await client.DisconnectAsync();
 
             // New mail can shift what counts as "今日" even without a flag/read change, so
             // refresh that badge here rather than only on account reconnect.
             if (depth == SyncDepth.RecentOnly && (headers.Count > 0 || removedAny))
                 await RefreshTodayFolderCountAsync(account.Id, ct);
-            if (removedAny)
+            if (depth == SyncDepth.RecentOnly)
                 await RefreshFlaggedFolderCountAsync(account.Id, ct);
 
             // Reflects all locally-known messages for the folder (grows as ExtendBackward pages
@@ -220,25 +222,30 @@ public sealed class MailSyncService(
     // Vanished: known here, but no longer in the folder on the server (deleted or moved on another
     // device). Missing: headers of messages within the range already loaded that aren't known here
     // (more new mail than one sync fetches, or moved in with an older UID than the recent ones).
-    private static async Task<(IReadOnlyList<LocalMessageRef> Vanished, IReadOnlyList<MailMessage> Missing)> CompareAsync(
+    // Changed: marked read or flagged differently on the server.
+    private static async Task<(
+        IReadOnlyList<LocalMessageRef> Vanished, IReadOnlyList<MailMessage> Missing,
+        IReadOnlyList<(LocalMessageRef Message, ServerMessageState State)> Changed)> CompareAsync(
         IImapAccountClient client, string imapFullName, IReadOnlyList<LocalMessageRef> known,
         IReadOnlyList<MailMessage> recent, CancellationToken ct)
     {
-        if (known.Count == 0 || await client.ListUidsAsync(imapFullName, ct) is not { } listed)
-            return ([], []);
+        if (known.Count == 0 || await client.ListStatesAsync(imapFullName, ct) is not { } onServer)
+            return ([], [], []);
 
-        var onServer = listed.ToHashSet();
         var here = known.Select(m => m.Uid).Concat(recent.Select(m => m.Uid)).ToHashSet();
 
         // Anything older than the oldest loaded message is left to "もっと読み込む".
-        var oldest = here.Where(onServer.Contains).DefaultIfEmpty(uint.MaxValue).Min();
-        var missingUids = onServer.Where(uid => uid > oldest && !here.Contains(uid))
+        var oldest = here.Where(onServer.ContainsKey).DefaultIfEmpty(uint.MaxValue).Min();
+        var missingUids = onServer.Keys.Where(uid => uid > oldest && !here.Contains(uid))
             .OrderDescending().Take(MissingHeaderCount).ToList();
 
         return (
             // One the user has moved is the Outbox's to deal with.
-            known.Where(m => !m.IsMovePending && !onServer.Contains(m.Uid)).ToList(),
-            missingUids.Count == 0 ? [] : await client.FetchHeadersByUidAsync(imapFullName, missingUids, ct));
+            known.Where(m => !m.IsMovePending && !onServer.ContainsKey(m.Uid)).ToList(),
+            missingUids.Count == 0 ? [] : await client.FetchHeadersByUidAsync(imapFullName, missingUids, ct),
+            known.Where(m => !m.IsMovePending && !m.AreFlagsPending
+                    && onServer.TryGetValue(m.Uid, out var state) && state != new ServerMessageState(m.IsRead, m.IsFlagged))
+                .Select(m => (m, onServer[m.Uid])).ToList());
     }
 
     private async Task<bool> RemoveVanishedAsync(LocalMessageRef vanished, Guid folderId, CancellationToken ct)

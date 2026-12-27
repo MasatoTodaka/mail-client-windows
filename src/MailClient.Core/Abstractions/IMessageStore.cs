@@ -54,6 +54,10 @@ public interface IMessageStore
     // Deletes a message that is gone from the server, unless it has been moved since the
     // reference was read. Returns whether it was deleted.
     Task<bool> DeleteVanishedAsync(LocalMessageRef message, Guid folderId, CancellationToken ct);
+
+    // Takes over read/flagged states from the server. Skips any message that was moved, or marked
+    // read or flagged here, since its reference was read.
+    Task ApplyServerStatesAsync(IReadOnlyCollection<(LocalMessageRef Message, ServerMessageState State)> changes, CancellationToken ct);
     Task SetReadAsync(Guid id, bool isRead, CancellationToken ct);
     Task SetFlaggedAsync(Guid id, bool isFlagged, CancellationToken ct);
 }

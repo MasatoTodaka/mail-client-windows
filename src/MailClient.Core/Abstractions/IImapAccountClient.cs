@@ -28,9 +28,10 @@ public interface IImapAccountClient : IDisposable
     Task<IReadOnlyList<MailMessage>> FetchHeadersByUidAsync(
         string imapFullName, IReadOnlyCollection<uint> uids, CancellationToken ct);
 
-    // The UIDs of all messages in the folder. null = the answer doesn't add up to the number of
-    // messages the server reports, so nothing may be concluded from a UID missing in it.
-    Task<IReadOnlyCollection<uint>?> ListUidsAsync(string imapFullName, CancellationToken ct);
+    // Read/flagged state of all messages in the folder, by UID. null = the answer doesn't add up
+    // to the number of messages the server reports, so nothing may be concluded from it, least of
+    // all from a UID missing in it.
+    Task<IReadOnlyDictionary<uint, ServerMessageState>?> ListStatesAsync(string imapFullName, CancellationToken ct);
 
     // The message's UID in this folder: message.Uid if that really is this message, otherwise
     // wherever its Message-Id is found. null = not in this folder. To be asked before using a

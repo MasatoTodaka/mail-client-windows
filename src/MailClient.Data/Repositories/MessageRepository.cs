@@ -335,6 +335,12 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    private static readonly string FlagsPendingSql = $"""
+        EXISTS (SELECT 1 FROM outbox_actions o WHERE o.message_id = messages.id AND o.type IN (
+            {(int)OutboxActionType.MarkRead}, {(int)OutboxActionType.MarkUnread},
+            {(int)OutboxActionType.MarkFlagged}, {(int)OutboxActionType.MarkUnflagged}))
+        """;
+
     public async Task<IReadOnlyList<LocalMessageRef>> GetRefsByServerFolderAsync(Guid folderId, CancellationToken ct)
     {
         await using var connection = db.CreateConnection();
@@ -342,9 +348,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT id, uid, message_id, server_folder_id IS NOT NULL, is_read, is_flagged,
-                EXISTS (SELECT 1 FROM outbox_actions o WHERE o.message_id = messages.id AND o.type IN (
-                    {(int)OutboxActionType.MarkRead}, {(int)OutboxActionType.MarkUnread},
-                    {(int)OutboxActionType.MarkFlagged}, {(int)OutboxActionType.MarkUnflagged}))
+                {FlagsPendingSql}
             FROM messages
             WHERE COALESCE(server_folder_id, folder_id) = $folderId;
             """;
@@ -386,6 +390,37 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         command.Parameters.AddWithValue("$date", date.ToString("o"));
         command.Parameters.AddWithValue("$id", messageId.ToString());
         await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task ApplyServerStatesAsync(
+        IReadOnlyCollection<(LocalMessageRef Message, ServerMessageState State)> changes, CancellationToken ct)
+    {
+        if (changes.Count == 0)
+            return;
+
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        // One transaction: the first sync after a long time can bring thousands of changes.
+        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"""
+            UPDATE messages SET is_read = $isRead, is_flagged = $isFlagged
+            WHERE id = $id AND uid = $uid AND server_folder_id IS NULL
+                AND is_read = $wasRead AND is_flagged = $wasFlagged AND NOT {FlagsPendingSql};
+            """;
+        foreach (var (message, state) in changes)
+        {
+            command.Parameters.Clear();
+            command.Parameters.AddWithValue("$id", message.Id.ToString());
+            command.Parameters.AddWithValue("$uid", message.Uid);
+            command.Parameters.AddWithValue("$isRead", state.IsRead);
+            command.Parameters.AddWithValue("$isFlagged", state.IsFlagged);
+            command.Parameters.AddWithValue("$wasRead", message.IsRead);
+            command.Parameters.AddWithValue("$wasFlagged", message.IsFlagged);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
     }
 
     public async Task SetReadAsync(Guid id, bool isRead, CancellationToken ct)
