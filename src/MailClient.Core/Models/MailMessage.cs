@@ -9,7 +9,13 @@ public sealed class MailMessage : INotifyPropertyChanged
     public required Guid AccountId { get; init; }
     public required Guid FolderId { get; init; }
 
-    // IMAP UID within the folder; only meaningful together with the folder's UidValidity.
+    // Where the message still is on the server after a local move that hasn't been replayed yet;
+    // null = in FolderId. Only IMessageStore.MoveAsync and SetServerLocationAsync change it.
+    public Guid? PendingServerFolderId { get; init; }
+    public Guid ServerFolderId => PendingServerFolderId ?? FolderId;
+
+    // IMAP UID within ServerFolderId (not FolderId!); only meaningful together with that folder's
+    // UidValidity.
     public required uint Uid { get; set; }
     public string? MessageId { get; set; } // RFC Message-Id header, for dedupe/threading
     public string? InReplyTo { get; set; }

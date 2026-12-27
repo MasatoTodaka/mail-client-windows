@@ -6,6 +6,7 @@ public interface IMessageStore
 {
     Task<IReadOnlyList<MailMessage>> GetPageAsync(Guid folderId, int skip, int take, CancellationToken ct);
     Task<MailMessage?> GetByIdAsync(Guid id, CancellationToken ct);
+    // By location on the server, so this also finds a message the user has already moved elsewhere.
     Task<MailMessage?> GetByUidAsync(Guid folderId, uint uid, CancellationToken ct);
     Task<uint?> GetMinUidAsync(Guid folderId, CancellationToken ct);
     Task<(int Total, int Unread)> GetFolderCountsAsync(Guid folderId, CancellationToken ct);
@@ -33,7 +34,17 @@ public interface IMessageStore
     // Messages with a cached body file on disk (IsBodyDownloaded), for the equivalent body-side
     // backfill — that one has to happen at the file-I/O layer (MailClient.App), not here.
     Task<IReadOnlyList<MailMessage>> GetDownloadedBodyMessagesAsync(CancellationToken ct);
+
+    // For an existing message this leaves its folder and UID alone: the instance being saved may
+    // have been loaded before a move.
     Task SaveAsync(MailMessage message, CancellationToken ct);
+
+    // Shows the message in another folder; its location on the server stays what it was.
+    Task MoveAsync(Guid id, Guid folderId, CancellationToken ct);
+
+    // Records where the message is on the server. If a sync has meanwhile stored the same server
+    // message as a new one, that duplicate is removed.
+    Task SetServerLocationAsync(Guid id, Guid serverFolderId, uint uid, CancellationToken ct);
     Task UpdateDateAsync(Guid messageId, DateTimeOffset date, CancellationToken ct);
     Task DeleteAsync(Guid id, CancellationToken ct);
     Task SetReadAsync(Guid id, bool isRead, CancellationToken ct);

@@ -65,6 +65,7 @@ public sealed class FtsSearchIndex(MailDbContext db) : ISearchIndex
             Id = Guid.Parse(reader.GetString(reader.GetOrdinal("id"))),
             AccountId = Guid.Parse(reader.GetString(reader.GetOrdinal("account_id"))),
             FolderId = Guid.Parse(reader.GetString(reader.GetOrdinal("folder_id"))),
+            PendingServerFolderId = GetNullableString("server_folder_id") is { } serverFolderId ? Guid.Parse(serverFolderId) : null,
             Uid = (uint)reader.GetInt64(reader.GetOrdinal("uid")),
             MessageId = GetNullableString("message_id"),
             InReplyTo = GetNullableString("in_reply_to"),

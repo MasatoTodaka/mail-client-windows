@@ -18,6 +18,7 @@ public sealed class MailDbContext
         (6, "0006_mail_rules.sql"),
         (7, "0007_clear_dirty_snippets.sql"),
         (8, "0008_attachments_listed.sql"),
+        (9, "0009_server_location.sql"),
     ];
 
     private readonly string _connectionString;

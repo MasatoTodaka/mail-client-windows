@@ -43,7 +43,8 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
             ContentType = "application/pdf", PartSpecifier = "2",
         };
 
-        var messages = Stub.Of<IMessageStore>((_, _) => Task.CompletedTask);
+        var messages = Stub.Of<IMessageStore>((method, _) =>
+            method == nameof(IMessageStore.GetByIdAsync) ? Task.FromResult<MailMessage?>(_message) : Task.CompletedTask);
         var folders = Stub.Of<IFolderStore>((_, _) => Task.FromResult<MailFolder?>(new MailFolder
         {
             Id = _message.FolderId, AccountId = _message.AccountId, DisplayName = "INBOX", ImapFullName = "INBOX",
@@ -70,6 +71,8 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
                     return _connectError is null ? Task.CompletedTask : Task.FromException(_connectError);
                 case nameof(IImapAccountClient.FetchAttachmentListAsync):
                     return Task.FromResult<IReadOnlyList<MailAttachment>>([_pdf]);
+                case nameof(IImapAccountClient.FindUidAsync):
+                    return Task.FromResult<uint?>(((MailMessage)args[1]!).Uid);
                 case nameof(IImapAccountClient.FetchBodyAsync):
                     return _body!.Task;
                 case nameof(IImapAccountClient.FetchInlineImagesAsync):

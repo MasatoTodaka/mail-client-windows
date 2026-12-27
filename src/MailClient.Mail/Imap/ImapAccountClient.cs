@@ -154,6 +154,32 @@ public sealed class ImapAccountClient : IImapAccountClient
             .ToList();
     }
 
+    public async Task<uint?> FindUidAsync(string imapFullName, MailMessage message, CancellationToken ct)
+    {
+        var folder = await _client.GetFolderAsync(imapFullName, ct);
+        if (!folder.IsOpen)
+            await folder.OpenAsync(FolderAccess.ReadOnly, ct);
+
+        const MessageSummaryItems items = MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.Size;
+        var current = (await folder.FetchAsync([new UniqueId(message.Uid)], items, ct))
+            .FirstOrDefault(s => s.UniqueId.Id == message.Uid);
+        if (current is not null && current.Envelope?.MessageId == message.MessageId
+            // Without an id to compare, at least the size has to be the same.
+            && (message.MessageId is not null || (int)(current.Size ?? 0) == message.Size))
+            return message.Uid;
+
+        if (string.IsNullOrEmpty(message.MessageId))
+            return null;
+
+        // The server searches for a substring, hence the comparison afterwards.
+        var candidates = await folder.SearchAsync(SearchQuery.HeaderContains("Message-Id", message.MessageId), ct);
+        if (candidates.Count == 0)
+            return null;
+        return (await folder.FetchAsync(candidates, items, ct))
+            .Where(s => s.Envelope?.MessageId == message.MessageId)
+            .Max(s => (uint?)s.UniqueId.Id);
+    }
+
     public async Task<MessageBody> FetchBodyAsync(string imapFullName, uint uid, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
@@ -250,8 +276,8 @@ public sealed class ImapAccountClient : IImapAccountClient
         var summary = summaries.FirstOrDefault(s => s.UniqueId.Id == message.Uid)
             ?? throw new InvalidOperationException("サーバー上にメールが見つかりません。フォルダを更新してください。");
 
-        // A locally moved message keeps its old UID until the folder is synced again, and in the
-        // new folder that UID can belong to a different message. Never hand out that one's files.
+        // Callers look the UID up first (FindUidAsync); this only guards against handing out a
+        // different message's files.
         if (message.MessageId is not null && summary.Envelope?.MessageId is { } serverId && serverId != message.MessageId)
             throw new InvalidOperationException("メールの移動がまだ反映されていません。フォルダを更新してください。");
 
@@ -261,7 +287,7 @@ public sealed class ImapAccountClient : IImapAccountClient
     public async Task SetFlagsAsync(string imapFullName, uint uid, bool isRead, bool isFlagged, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
-        if (!folder.IsOpen)
+        if (folder.Access != FolderAccess.ReadWrite) // FindUidAsync may have opened it read-only
             await folder.OpenAsync(FolderAccess.ReadWrite, ct);
 
         var flags = MessageFlags.None;
@@ -271,20 +297,20 @@ public sealed class ImapAccountClient : IImapAccountClient
         await folder.SetFlagsAsync(new UniqueId(uid), flags, true, ct);
     }
 
-    public async Task MoveAsync(string imapFullName, uint uid, string destinationFullName, CancellationToken ct)
+    public async Task<uint?> MoveAsync(string imapFullName, uint uid, string destinationFullName, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
-        if (!folder.IsOpen)
+        if (folder.Access != FolderAccess.ReadWrite) // FindUidAsync may have opened it read-only
             await folder.OpenAsync(FolderAccess.ReadWrite, ct);
 
         var destination = await _client.GetFolderAsync(destinationFullName, ct);
-        await folder.MoveToAsync(new UniqueId(uid), destination, ct);
+        return (await folder.MoveToAsync(new UniqueId(uid), destination, ct))?.Id;
     }
 
     public async Task DeleteAsync(string imapFullName, uint uid, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
-        if (!folder.IsOpen)
+        if (folder.Access != FolderAccess.ReadWrite) // FindUidAsync may have opened it read-only
             await folder.OpenAsync(FolderAccess.ReadWrite, ct);
 
         await folder.AddFlagsAsync(new UniqueId(uid), MessageFlags.Deleted, true, ct);
