@@ -56,6 +56,150 @@ public sealed class OutboxProcessorTests : IDisposable
         Assert.Empty(await outbox.GetPendingAsync(account.Id, default));
     }
 
+    private async Task<(OutboxProcessor, OutboxRepository, MessageRepository, Account, MailMessage)> CreateAsync(
+        ISmtpSender smtp, Func<bool> isImapReachable, List<string> imapCalls)
+    {
+        var db = new MailDbContext(Path.Combine(_root, "test.db"));
+        await db.MigrateAsync();
+        var account = new Account
+        {
+            Id = Guid.NewGuid(), DisplayName = "t", EmailAddress = "t@x", Signature = "s",
+            ImapHost = "x", ImapPort = 1, ImapSecurity = SecurityMode.None, ImapUsername = "t",
+            SmtpHost = "x", SmtpPort = 1, SmtpSecurity = SecurityMode.None, SmtpUsername = "t",
+        };
+        var accounts = new AccountRepository(db);
+        await accounts.SaveAsync(account, default);
+        Assert.Equal("s", (await accounts.GetByIdAsync(account.Id, default))!.Signature);
+
+        var folders = new FolderRepository(db);
+        MailFolder NewFolder(string name, MailFolderSpecialUse use) => new()
+        {
+            Id = Guid.NewGuid(), AccountId = account.Id, ImapFullName = name, DisplayName = name, SpecialUse = use, UidValidity = 1,
+        };
+        var inbox = NewFolder("INBOX", MailFolderSpecialUse.Inbox);
+        await folders.SaveAsync(inbox, default);
+        await folders.SaveAsync(NewFolder("Sent", MailFolderSpecialUse.Sent), default);
+        var messages = new MessageRepository(db);
+        var original = new MailMessage
+        {
+            Id = Guid.NewGuid(), AccountId = account.Id, FolderId = inbox.Id, Uid = 5, MessageId = "o@x", Subject = "",
+            FromDisplay = "", FromAddress = "a@x", ToRecipients = "", Date = DateTimeOffset.UtcNow,
+        };
+        await messages.SaveAsync(original, default);
+
+        var outbox = new OutboxRepository(db);
+        var eml = Path.Combine(_root, "a.eml");
+        await File.WriteAllTextAsync(eml, "Subject: x\r\n\r\n");
+        await outbox.EnqueueAsync(new OutboxAction
+        {
+            Id = Guid.NewGuid(), AccountId = account.Id, Type = OutboxActionType.SendMessage,
+            PayloadJson = JsonSerializer.Serialize(new OutboxSendPayload(eml, original.Id)), CreatedAt = DateTimeOffset.UtcNow,
+        }, default);
+
+        var processor = new OutboxProcessor(accounts, folders, messages, outbox, new Passwords(), smtp, () =>
+            MovedMessageTests.Stub.Of<IImapAccountClient>((method, args) =>
+            {
+                if (method.Name == "ConnectAsync" && !isImapReachable())
+                    return Task.FromException(new ImapConnectionException("offline"));
+                if (method.Name is "MarkAnsweredAsync" or "AppendAsync")
+                    lock (imapCalls)
+                        imapCalls.Add($"{method.Name} {args[0]}");
+                return method.ReturnType == typeof(Task<uint?>) ? Task.FromResult<uint?>(5)
+                    : method.ReturnType == typeof(void) ? null
+                    : Task.CompletedTask;
+            })) { RetryDelays = [TimeSpan.FromMilliseconds(20)] };
+        return (processor, outbox, messages, account, original);
+    }
+
+    private sealed class Sender(Func<int, Exception?> fail) : ISmtpSender
+    {
+        private int _attempts;
+        public int Attempts => _attempts;
+
+        public Task SendAsync(Account account, string password, byte[] mimeMessage, CancellationToken ct) =>
+            fail(Interlocked.Increment(ref _attempts)) is { } ex ? Task.FromException(ex) : Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task ATemporaryFailure_IsReportedOnce_AndRetriedUntilItWorks()
+    {
+        List<string> calls = [];
+        var smtp = new Sender(n => n < 4 ? new SmtpConnectionException("offline") : null);
+        var (processor, outbox, messages, account, original) = await CreateAsync(smtp, () => true, calls);
+        var failures = 0;
+        var sent = new TaskCompletionSource();
+        processor.SendFailed += (_, e) => failures += e.WillRetry ? 1 : 100;
+        processor.MessageSent += (_, _) => sent.TrySetResult();
+
+        await processor.ProcessAsync(account.Id, default);
+        await sent.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await WaitForAsync(() => calls.Count == 2);
+
+        Assert.Equal((4, 1), (smtp.Attempts, failures));
+        Assert.Equal(["AppendAsync Sent", "MarkAnsweredAsync INBOX"], calls);
+        Assert.True((await messages.GetByIdAsync(original.Id, default))!.IsAnswered);
+    }
+
+    [Fact]
+    public async Task ARejectedMessage_WaitsForTheUser()
+    {
+        var smtp = new Sender(n => n == 1 ? new SmtpRejectedException("no such user") : null);
+        var (processor, outbox, _, account, _) = await CreateAsync(smtp, () => true, []);
+        var willRetry = true;
+        processor.SendFailed += (_, e) => willRetry = e.WillRetry;
+
+        await processor.ProcessAsync(account.Id, default);
+        await processor.ProcessAsync(account.Id, default);
+        Assert.Equal((1, false), (smtp.Attempts, willRetry));
+        var unsent = Assert.Single(await outbox.GetUnsentAsync(default));
+        Assert.Equal((true, "no such user"), (unsent.IsBlocked, unsent.LastError));
+
+        await outbox.UnblockAsync(unsent.Id, default);
+        await processor.ProcessAsync(account.Id, default);
+        Assert.Empty(await outbox.GetUnsentAsync(default));
+        Assert.Equal(2, smtp.Attempts);
+    }
+
+    [Fact]
+    public async Task WithoutImap_MessagesStillGoOut_AndTheRestFollowsLater()
+    {
+        List<string> calls = [];
+        var isReachable = false;
+        var smtp = new Sender(_ => null);
+        var (processor, outbox, _, account, _) = await CreateAsync(smtp, () => Volatile.Read(ref isReachable), calls);
+
+        await processor.ProcessAsync(account.Id, default);
+        Assert.Equal(1, smtp.Attempts);
+        Assert.Empty(await outbox.GetUnsentAsync(default));
+
+        Volatile.Write(ref isReachable, true);
+        await WaitForAsync(() => calls.Count == 2);
+        Assert.Equal(["AppendAsync Sent", "MarkAnsweredAsync INBOX"], calls);
+        await WaitForAsync(() => !File.Exists(Path.Combine(_root, "a.eml")));
+        Assert.Equal(1, smtp.Attempts);
+    }
+
+    [Fact]
+    public async Task ACancelledMessage_IsNeverSent()
+    {
+        var smtp = new Sender(_ => null);
+        var (processor, outbox, _, account, _) = await CreateAsync(smtp, () => true, []);
+        var action = Assert.Single(await outbox.GetUnsentAsync(default));
+
+        Assert.True(await processor.CancelSendAsync(action, default));
+        Assert.False(await processor.CancelSendAsync(action, default));
+        await processor.ProcessAsync(account.Id, default);
+        Assert.Equal(0, smtp.Attempts);
+        Assert.False(File.Exists(Path.Combine(_root, "a.eml")));
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++)
+            await Task.Delay(50);
+        Assert.True(condition());
+    }
+
     private sealed class SlowSender : ISmtpSender
     {
         private int _count;

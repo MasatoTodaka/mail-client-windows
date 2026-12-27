@@ -10,4 +10,5 @@ public enum OutboxActionType
     Delete,
     SendMessage,
     Append,
+    MarkAnswered,
 }

@@ -11,6 +11,8 @@ public interface INotificationService
     // on a lock screen or be glanced at by someone else.
     void ShowOtpCopiedNotification();
 
+    void ShowSendFailedNotification(string error, bool willRetry);
+
     // Raised (possibly off the UI thread) when the user clicks a new-mail toast, carrying the
     // local message id embedded in the notification's arguments.
     event EventHandler<Guid>? NotificationInvoked;

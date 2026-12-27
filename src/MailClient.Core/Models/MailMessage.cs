@@ -59,7 +59,13 @@ public sealed class MailMessage : INotifyPropertyChanged
         set => SetField(ref _isFlagged, value);
     }
 
-    public bool IsAnswered { get; set; }
+    private bool _isAnswered;
+    public bool IsAnswered
+    {
+        get => _isAnswered;
+        set => SetField(ref _isAnswered, value);
+    }
+
     public bool IsDraft { get; set; }
     public bool HasAttachments { get; set; }
     public int Size { get; set; }

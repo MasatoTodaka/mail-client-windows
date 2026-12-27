@@ -1,5 +1,7 @@
+using MailClient.App.Views.Compose;
 using MailClient.App.Views.Settings;
 using MailClient.Core.Models;
+using MailClient.ViewModels.Compose;
 using MailClient.ViewModels.Settings;
 using MailClient.ViewModels.Shell;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,14 +13,29 @@ namespace MailClient.App.Views.Shell;
 public sealed partial class SidebarView : UserControl
 {
     public SidebarViewModel ViewModel { get; }
+    public OutgoingViewModel Outgoing { get; }
 
     public SidebarView()
     {
         ViewModel = App.Services.GetRequiredService<SidebarViewModel>();
+        Outgoing = App.Services.GetRequiredService<OutgoingViewModel>();
         InitializeComponent();
 
-        Loaded += async (_, _) => await ViewModel.LoadCommand.ExecuteAsync(null);
+        Loaded += async (_, _) =>
+        {
+            _ = Outgoing.RefreshAsync();
+            await ViewModel.LoadCommand.ExecuteAsync(null);
+        };
     }
+
+    private async void OnNewMessageClick(object sender, RoutedEventArgs e) => await OpenNewMessageAsync();
+
+    // From the account whose folder is open.
+    public Task OpenNewMessageAsync() => ComposeWindow.OpenNewAsync((_selectedList?.SelectedItem as MailFolder)?.AccountId);
+
+    private void OnOutgoingClick(object sender, RoutedEventArgs e) => OutgoingWindow.ShowSingle();
+
+    private string FailedText(int count) => $"送信できていないメールが{count}通あります";
 
     // Each account has its own ListView. Only one may hold the selection, or the folder left behind
     // in the other account would stay highlighted and couldn't be opened again by clicking it.

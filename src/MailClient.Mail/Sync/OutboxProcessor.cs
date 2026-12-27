@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using MailClient.Core.Abstractions;
+using MailClient.Core.Events;
 using MailClient.Core.Models;
 
 namespace MailClient.Mail.Sync;
@@ -18,6 +19,15 @@ public sealed class OutboxProcessor(
     Func<IImapAccountClient> imapClientFactory) : IOutboxProcessor
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _gates = new();
+    private readonly ConcurrentDictionary<Guid, int> _retries = new(); // consecutive ones, per account
+    private readonly ConcurrentDictionary<Guid, bool> _retryScheduled = new();
+
+    // Before trying again when the server couldn't be reached; the last one repeats.
+    public TimeSpan[] RetryDelays { get; init; } =
+        [TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(5)];
+
+    public event EventHandler<SendFailedEventArgs>? SendFailed;
+    public event EventHandler? MessageSent;
 
     // One run at a time per account. Every message read or moved starts a run, so with a large
     // message still being sent, a second one would find it in the queue and send it again.
@@ -25,55 +35,155 @@ public sealed class OutboxProcessor(
     {
         var gate = _gates.GetOrAdd(accountId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct);
+        bool isDone;
         try
         {
-            await ProcessPendingAsync(accountId, ct);
+            isDone = await ProcessPendingAsync(accountId, ct);
         }
         finally
         {
             gate.Release();
         }
+
+        if (isDone)
+            _retries.TryRemove(accountId, out _);
+        else if (_retryScheduled.TryAdd(accountId, true))
+            _ = RetryLaterAsync(accountId);
     }
 
-    private async Task ProcessPendingAsync(Guid accountId, CancellationToken ct)
+    private async Task RetryLaterAsync(Guid accountId)
     {
-        var pending = await outboxStore.GetPendingAsync(accountId, ct);
-        if (pending.Count == 0)
-            return;
-
-        var account = await accountStore.GetByIdAsync(accountId, ct);
-        var password = account is null ? null : credentialStore.GetImapPassword(accountId);
-        if (account is null || password is null)
-            return;
-
-        using var client = imapClientFactory();
+        var attempt = _retries.AddOrUpdate(accountId, 0, (_, n) => n + 1);
+        await Task.Delay(RetryDelays[Math.Min(attempt, RetryDelays.Length - 1)]);
+        _retryScheduled.TryRemove(accountId, out _);
         try
         {
-            await client.ConnectAsync(account, password, ct);
+            await ProcessAsync(accountId, CancellationToken.None);
         }
-        catch (Exception)
+        catch
         {
-            // Still offline (or credentials changed) — leave everything queued for next time.
-            return;
+            // Still queued; the next action or restart picks it up.
+        }
+    }
+
+    public async Task<bool> CancelSendAsync(OutboxAction action, CancellationToken ct)
+    {
+        // Waits for a run in progress, which may be sending this very message.
+        var gate = _gates.GetOrAdd(action.AccountId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            if ((await outboxStore.GetPendingAsync(action.AccountId, ct)).All(a => a.Id != action.Id))
+                return false;
+
+            await outboxStore.MarkSucceededAsync(action.Id, ct); // i.e. remove
+        }
+        finally
+        {
+            gate.Release();
         }
 
-        foreach (var action in pending)
+        if (ReadPayload(action) is { } payload)
+            TryDelete(payload.EmlFilePath);
+        return true;
+    }
+
+    // Returns false if something is left that should be tried again later.
+    private async Task<bool> ProcessPendingAsync(Guid accountId, CancellationToken ct)
+    {
+        var pending = (await outboxStore.GetPendingAsync(accountId, ct)).Where(a => !a.IsBlocked).ToList();
+        if (pending.Count == 0)
+            return true;
+
+        var account = await accountStore.GetByIdAsync(accountId, ct);
+        if (account is null)
+            return true;
+
+        using var client = imapClientFactory();
+        var isConnected = false;
+        if (credentialStore.GetImapPassword(accountId) is { } password)
         {
             try
             {
-                await ApplyAsync(client, account, action, ct);
+                await client.ConnectAsync(account, password, ct);
+                isConnected = true;
+            }
+            catch (Exception)
+            {
+                // Still offline (or credentials changed) — leave everything queued for next time.
+                // Messages can still go out: that is another server.
+            }
+        }
+
+        var isDone = true;
+        var followUps = new List<OutboxAction>();
+        foreach (var action in pending)
+        {
+            var isSend = action.Type == OutboxActionType.SendMessage;
+            if (!isSend && !isConnected)
+            {
+                isDone = false;
+                continue;
+            }
+
+            try
+            {
+                if (isSend)
+                    await ApplySendMessageAsync(isConnected ? client : null, account, action, followUps, ct);
+                else
+                    await ApplyAsync(client, action, ct);
+                await outboxStore.MarkSucceededAsync(action.Id, ct);
+                if (isSend)
+                    MessageSent?.Invoke(this, EventArgs.Empty);
+            }
+            catch (Exception ex) when (isSend)
+            {
+                var willRetry = ex is SmtpConnectionException or OperationCanceledException;
+                await outboxStore.MarkFailedAsync(action.Id, ex.Message, isBlocked: !willRetry, ct);
+                isDone &= !willRetry;
+                if (action.AttemptCount == 0 || !willRetry)
+                    SendFailed?.Invoke(this, new SendFailedEventArgs(action, ex.Message, willRetry));
+            }
+            catch (Exception ex)
+            {
+                await outboxStore.MarkFailedAsync(action.Id, ex.Message, isBlocked: false, ct);
+            }
+        }
+
+        // Queued by the messages just sent, so not part of the list above.
+        foreach (var action in followUps)
+        {
+            if (!isConnected)
+            {
+                isDone = false;
+                break;
+            }
+            try
+            {
+                await ApplyAsync(client, action, ct);
                 await outboxStore.MarkSucceededAsync(action.Id, ct);
             }
             catch (Exception ex)
             {
-                await outboxStore.MarkFailedAsync(action.Id, ex.Message, ct);
+                await outboxStore.MarkFailedAsync(action.Id, ex.Message, isBlocked: false, ct);
             }
         }
 
-        await client.DisconnectAsync();
+        if (isConnected)
+        {
+            try
+            {
+                await client.DisconnectAsync();
+            }
+            catch (Exception)
+            {
+                // Everything is done by now.
+            }
+        }
+        return isDone;
     }
 
-    private async Task ApplyAsync(IImapAccountClient client, Account account, OutboxAction action, CancellationToken ct)
+    private async Task ApplyAsync(IImapAccountClient client, OutboxAction action, CancellationToken ct)
     {
         switch (action.Type)
         {
@@ -92,12 +202,19 @@ public sealed class OutboxProcessor(
                 await ApplyDeleteAsync(client, action, ct);
                 break;
 
-            case OutboxActionType.SendMessage:
-                await ApplySendMessageAsync(client, account, action, ct);
+            case OutboxActionType.MarkAnswered:
+                if (await LocateAsync(client, action, ct) is var (_, answeredFolder, answeredUid))
+                    await client.MarkAnsweredAsync(answeredFolder, answeredUid, ct);
                 break;
 
             case OutboxActionType.Append:
-                throw new NotSupportedException("Appendは未実装です。");
+                // The copy for Sent of a message that went out while the IMAP server was unreachable.
+                if (ReadPayload(action) is { } copy && File.Exists(copy.EmlFilePath))
+                {
+                    await AppendToSentAsync(client, action.AccountId, await File.ReadAllBytesAsync(copy.EmlFilePath, ct), ct);
+                    TryDelete(copy.EmlFilePath);
+                }
+                break;
 
             default:
                 throw new NotSupportedException($"未知のOutboxActionType: {action.Type}");
@@ -166,13 +283,26 @@ public sealed class OutboxProcessor(
             await client.DeleteAsync(folderFullName, uid, ct);
     }
 
-    private async Task ApplySendMessageAsync(IImapAccountClient client, Account account, OutboxAction action, CancellationToken ct)
-    {
-        if (action.PayloadJson is null)
-            throw new InvalidOperationException("Outboxアクションに送信内容がありません。");
+    private static OutboxSendPayload? ReadPayload(OutboxAction action) =>
+        action.PayloadJson is null ? null : JsonSerializer.Deserialize<OutboxSendPayload>(action.PayloadJson);
 
-        var payload = JsonSerializer.Deserialize<OutboxSendPayload>(action.PayloadJson)
-            ?? throw new InvalidOperationException("送信内容を読み取れません。");
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Only a leftover copy.
+        }
+    }
+
+    // client: null if the IMAP server can't be reached.
+    private async Task ApplySendMessageAsync(
+        IImapAccountClient? client, Account account, OutboxAction action, List<OutboxAction> followUps, CancellationToken ct)
+    {
+        var payload = ReadPayload(action) ?? throw new InvalidOperationException("送信内容を読み取れません。");
         if (!File.Exists(payload.EmlFilePath))
             throw new InvalidOperationException("送信するメッセージファイルが見つかりません。");
 
@@ -182,22 +312,57 @@ public sealed class OutboxProcessor(
         var mimeBytes = await File.ReadAllBytesAsync(payload.EmlFilePath, ct);
         await smtpSender.SendAsync(account, smtpPassword, mimeBytes, ct);
 
-        // Best-effort: file a copy in Sent. The message is already delivered at this point, so a
+        // Best-effort: file a copy in Sent (later, if the IMAP server is unreachable). The message is already delivered at this point, so a
         // missing Sent folder or a server that refuses the APPEND must not turn into a retry
         // (which would resend the message) — swallow and move on.
         try
         {
-            var folders = await folderStore.GetByAccountAsync(account.Id, ct);
-            var sent = folders.FirstOrDefault(f => f.SpecialUse == MailFolderSpecialUse.Sent);
-            if (sent?.ImapFullName is not null)
-                await client.AppendAsync(sent.ImapFullName, mimeBytes, ct);
+            if (client is not null)
+            {
+                await AppendToSentAsync(client, account.Id, mimeBytes, ct);
+                TryDelete(payload.EmlFilePath);
+            }
+            else
+            {
+                await EnqueueFollowUpAsync(OutboxActionType.Append, messageId: null, action.PayloadJson);
+            }
+        }
+        catch
+        {
+            TryDelete(payload.EmlFilePath);
+        }
+
+        // Best-effort for the same reason.
+        try
+        {
+            if (payload.AnswersMessageId is { } messageId && await messageStore.GetByIdAsync(messageId, ct) is not null)
+            {
+                await messageStore.SetAnsweredAsync(messageId, ct);
+                await EnqueueFollowUpAsync(OutboxActionType.MarkAnswered, messageId, payloadJson: null);
+            }
         }
         catch
         {
             // Ignored — see comment above.
         }
 
-        File.Delete(payload.EmlFilePath);
+        async Task EnqueueFollowUpAsync(OutboxActionType type, Guid? messageId, string? payloadJson)
+        {
+            var followUp = new OutboxAction
+            {
+                Id = Guid.NewGuid(), AccountId = account.Id, Type = type,
+                MessageId = messageId, PayloadJson = payloadJson, CreatedAt = DateTimeOffset.UtcNow,
+            };
+            await outboxStore.EnqueueAsync(followUp, ct);
+            followUps.Add(followUp);
+        }
+    }
+
+    private async Task AppendToSentAsync(IImapAccountClient client, Guid accountId, byte[] mimeBytes, CancellationToken ct)
+    {
+        var folders = await folderStore.GetByAccountAsync(accountId, ct);
+        if (folders.FirstOrDefault(f => f.SpecialUse == MailFolderSpecialUse.Sent)?.ImapFullName is { } sent)
+            await client.AppendAsync(sent, mimeBytes, ct);
     }
 
     // Where the action's message is on the server right now. Looked up when the action runs, not

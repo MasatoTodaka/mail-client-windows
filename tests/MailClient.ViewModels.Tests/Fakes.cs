@@ -33,6 +33,7 @@ internal sealed class FakeMessageStore : IMessageStore
     public Task ApplyServerStatesAsync(IReadOnlyCollection<(LocalMessageRef Message, ServerMessageState State)> changes, CancellationToken ct) => throw new NotImplementedException();
     public Task<bool> DeleteVanishedAsync(LocalMessageRef message, Guid folderId, CancellationToken ct) => throw new NotImplementedException();
     public Task SetReadAsync(Guid id, bool isRead, CancellationToken ct) => throw new NotImplementedException();
+    public Task SetAnsweredAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
     public Task SetFlaggedAsync(Guid id, bool isFlagged, CancellationToken ct) => throw new NotImplementedException();
 }
 
@@ -71,15 +72,20 @@ internal sealed class FakeUiDispatcher : IUiDispatcher
 
 internal sealed class FakeOutboxStore : IOutboxStore
 {
+    public Task UnblockAsync(Guid actionId, CancellationToken ct) => throw new NotImplementedException();
+    public Task<IReadOnlyList<OutboxAction>> GetUnsentAsync(CancellationToken ct) => throw new NotImplementedException();
     public Task EnqueueAsync(OutboxAction action, CancellationToken ct) => throw new NotImplementedException();
     public Task<IReadOnlyList<OutboxAction>> GetPendingAsync(Guid accountId, CancellationToken ct) => throw new NotImplementedException();
     public Task MarkSucceededAsync(Guid actionId, CancellationToken ct) => throw new NotImplementedException();
-    public Task MarkFailedAsync(Guid actionId, string error, CancellationToken ct) => throw new NotImplementedException();
+    public Task MarkFailedAsync(Guid actionId, string error, bool isBlocked, CancellationToken ct) => throw new NotImplementedException();
 }
 
 internal sealed class FakeOutboxProcessor : IOutboxProcessor
 {
     public Task ProcessAsync(Guid accountId, CancellationToken ct) => Task.CompletedTask;
+    public Task<bool> CancelSendAsync(OutboxAction action, CancellationToken ct) => throw new NotImplementedException();
+    public event EventHandler<SendFailedEventArgs>? SendFailed { add { } remove { } }
+    public event EventHandler? MessageSent { add { } remove { } }
 }
 
 internal sealed class FakeSenderLogoService : ISenderLogoService

@@ -480,6 +480,16 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task SetAnsweredAsync(Guid id, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE messages SET is_answered = 1 WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id.ToString());
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     public async Task SetFlaggedAsync(Guid id, bool isFlagged, CancellationToken ct)
     {
         await using var connection = db.CreateConnection();

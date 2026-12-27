@@ -44,6 +44,16 @@ public sealed class AppNotificationService : INotificationService
         AppNotificationManager.Default.Show(notification);
     }
 
+    public void ShowSendFailedNotification(string error, bool willRetry)
+    {
+        var notification = new AppNotificationBuilder()
+            .AddText(willRetry ? "メールをまだ送信できていません" : "メールを送信できませんでした")
+            .AddText(willRetry ? "接続できしだい、自動でもう一度送信します。" : error)
+            .BuildNotification();
+
+        AppNotificationManager.Default.Show(notification);
+    }
+
     private void OnNotificationInvoked(AppNotificationManager sender, AppNotificationActivatedEventArgs args)
     {
         if (args.Arguments.TryGetValue(MessageIdArgument, out var idText) && Guid.TryParse(idText, out var messageId))

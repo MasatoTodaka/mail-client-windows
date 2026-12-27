@@ -105,6 +105,20 @@ public partial class App : Application
                 }
             };
 
+            Services.GetRequiredService<IOutboxProcessor>().SendFailed += async (_, e) =>
+            {
+                try
+                {
+                    // The sidebar shows it in any case.
+                    if (await settingsStore.GetNotificationsEnabledAsync(CancellationToken.None))
+                        notifications.ShowSendFailedNotification(e.Error, e.WillRetry);
+                }
+                catch
+                {
+                    // Same as above.
+                }
+            };
+
             notifications.NotificationInvoked += (_, messageId) =>
             {
                 // Toast activation can arrive on a non-UI thread — marshal onto the window's queue.
