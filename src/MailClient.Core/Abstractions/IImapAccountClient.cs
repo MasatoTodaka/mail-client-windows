@@ -25,8 +25,7 @@ public interface IImapAccountClient : IDisposable
     Task<IReadOnlyList<MailMessage>> FetchHeadersAsync(
         string imapFullName, uint fromUid, uint? toUid, int maxCount, CancellationToken ct);
 
-    Task<(string? TextBody, string? HtmlBody)> FetchBodyAsync(
-        string imapFullName, uint uid, CancellationToken ct);
+    Task<MessageBody> FetchBodyAsync(string imapFullName, uint uid, CancellationToken ct);
 
     // Metadata only (BODYSTRUCTURE), nothing is downloaded.
     Task<IReadOnlyList<MailAttachment>> FetchAttachmentListAsync(
@@ -36,8 +35,8 @@ public interface IImapAccountClient : IDisposable
     Task DownloadAttachmentAsync(
         string imapFullName, MailMessage message, MailAttachment attachment, Stream destination, CancellationToken ct);
 
-    // Downloads the parts an HTML body refers to as cid:<content id>. Ids the message doesn't
-    // contain are left out of the result.
+    // Downloads the parts an HTML body refers to as cid:<content id>, for a body that was cached
+    // without them. Ids the message doesn't contain are left out of the result.
     Task<IReadOnlyDictionary<string, byte[]>> FetchInlineImagesAsync(
         string imapFullName, MailMessage message, IReadOnlyCollection<string> contentIds, CancellationToken ct);
 

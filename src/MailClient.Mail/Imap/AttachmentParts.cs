@@ -36,7 +36,7 @@ internal static class AttachmentParts
             return true;
 
         // Pictures the HTML body itself refers to (signature logos and the like).
-        if (insideRelated && part.ContentType.IsMimeType("image", "*") && !string.IsNullOrEmpty(part.ContentId))
+        if (insideRelated && IsImage(part) && !string.IsNullOrEmpty(part.ContentId))
             return false;
 
         // "Content-Disposition: attachment" is optional: Apple Mail, for one, sends PDFs as inline.
@@ -46,6 +46,13 @@ internal static class AttachmentParts
         // Unnamed text is the message body; other unnamed message/* parts are delivery reports.
         return !part.ContentType.IsMimeType("text", "*") && !part.ContentType.IsMimeType("message", "*");
     }
+
+    // Some senders label pictures application/octet-stream; the file name still tells.
+    private static bool IsImage(BodyPartBasic part) =>
+        part.ContentType.IsMimeType("image", "*")
+        || (part.ContentType.IsMimeType("application", "octet-stream")
+            && !string.IsNullOrEmpty(part.FileName)
+            && MimeKit.MimeTypes.GetMimeType(part.FileName).StartsWith("image/", StringComparison.Ordinal));
 
     public static MailAttachment ToModel(BodyPartBasic part, Guid messageId) => new()
     {

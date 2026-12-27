@@ -1,6 +1,8 @@
+using System.ComponentModel;
+
 namespace MailClient.Core.Models;
 
-public sealed class MailFolder
+public sealed class MailFolder : INotifyPropertyChanged
 {
     public required Guid Id { get; init; }
     public required Guid AccountId { get; init; }
@@ -16,8 +18,24 @@ public sealed class MailFolder
     public uint UidNext { get; set; }
     public ulong? HighestModSeq { get; set; }
 
-    public int UnreadCount { get; set; }
+    // Notifies so the sidebar can update the number in place: replacing the row instead would
+    // lose its selection highlight, on every message read.
+    private int _unreadCount;
+    public int UnreadCount
+    {
+        get => _unreadCount;
+        set
+        {
+            if (_unreadCount == value)
+                return;
+            _unreadCount = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(UnreadCount)));
+        }
+    }
+
     public int TotalCount { get; set; }
     public DateTimeOffset? LastSyncedAt { get; set; }
     public int SortOrder { get; set; }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }

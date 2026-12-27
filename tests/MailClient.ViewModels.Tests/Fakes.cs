@@ -36,6 +36,7 @@ internal sealed class FakeFolderStore : IFolderStore
     public Task<MailFolder?> GetByIdAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
     public Task SaveAsync(MailFolder folder, CancellationToken ct) => throw new NotImplementedException();
     public Task UpdateCountsAsync(Guid folderId, int unreadCount, int totalCount, CancellationToken ct) => throw new NotImplementedException();
+    public Task<(int Unread, int Total)?> AdjustCountsAsync(Guid folderId, int unreadDelta, int totalDelta, CancellationToken ct) => throw new NotImplementedException();
     public Task ReorderAsync(IReadOnlyList<Guid> orderedFolderIds, CancellationToken ct) => throw new NotImplementedException();
 }
 
@@ -45,6 +46,7 @@ internal sealed class FakeMailSyncService : IMailSyncService
     public Task SyncFolderAsync(Guid folderId, SyncDepth depth, CancellationToken ct) => Task.CompletedTask;
     public Task SyncAllFolderCountsAsync(Guid accountId, CancellationToken ct) => Task.CompletedTask;
     public Task BackfillReceivedDatesAsync(Guid accountId, CancellationToken ct) => Task.CompletedTask;
+    public Task AdjustFolderCountsAsync(Guid folderId, int unreadDelta, int totalDelta, CancellationToken ct) => Task.CompletedTask;
     public Task RefreshFlaggedFolderCountAsync(Guid accountId, CancellationToken ct) => Task.CompletedTask;
     public Task RefreshTodayFolderCountAsync(Guid accountId, CancellationToken ct) => Task.CompletedTask;
     public Task StartLiveUpdatesAsync(Guid accountId, CancellationToken ct) => Task.CompletedTask;

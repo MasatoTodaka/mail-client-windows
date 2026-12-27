@@ -9,6 +9,10 @@ public interface IFolderStore
     Task SaveAsync(MailFolder folder, CancellationToken ct);
     Task UpdateCountsAsync(Guid folderId, int unreadCount, int totalCount, CancellationToken ct);
 
+    // Applies a relative change in one statement, so overlapping ones can't lose each other's
+    // update, and returns the resulting counts (never below 0). null = no such folder.
+    Task<(int Unread, int Total)?> AdjustCountsAsync(Guid folderId, int unreadDelta, int totalDelta, CancellationToken ct);
+
     // Persists a new display order for a set of sibling folders (e.g. after a sidebar drag
     // reorder) — orderedFolderIds[i]'s sort_order becomes i.
     Task ReorderAsync(IReadOnlyList<Guid> orderedFolderIds, CancellationToken ct);

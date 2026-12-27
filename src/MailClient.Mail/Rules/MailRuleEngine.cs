@@ -7,7 +7,7 @@ namespace MailClient.Mail.Rules;
 public sealed class MailRuleEngine(
     IMailRuleStore ruleStore,
     IMessageStore messageStore,
-    IFolderStore folderStore,
+    IMailSyncService syncService,
     IOutboxStore outboxStore,
     IOutboxProcessor outboxProcessor) : IMailRuleEngine
 {
@@ -48,16 +48,13 @@ public sealed class MailRuleEngine(
     private async Task MoveAsync(MailMessage message, Guid targetFolderId, CancellationToken ct)
     {
         var sourceRef = new OutboxMessageRef(message.FolderId, message.Uid);
-        var sourceFolder = await folderStore.GetByIdAsync(message.FolderId, ct);
 
         var moved = WithFolder(message, targetFolderId);
         await messageStore.SaveAsync(moved, ct);
 
-        if (sourceFolder is not null)
-        {
-            var newUnread = message.IsRead ? sourceFolder.UnreadCount : Math.Max(0, sourceFolder.UnreadCount - 1);
-            await folderStore.UpdateCountsAsync(sourceFolder.Id, newUnread, Math.Max(0, sourceFolder.TotalCount - 1), ct);
-        }
+        var unread = message.IsRead ? 0 : 1;
+        await syncService.AdjustFolderCountsAsync(message.FolderId, -unread, -1, ct);
+        await syncService.AdjustFolderCountsAsync(targetFolderId, unread, 1, ct);
 
         var action = new OutboxAction
         {

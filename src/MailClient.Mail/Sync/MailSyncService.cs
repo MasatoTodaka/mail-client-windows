@@ -251,6 +251,12 @@ public sealed class MailSyncService(
         }
     }
 
+    public async Task AdjustFolderCountsAsync(Guid folderId, int unreadDelta, int totalDelta, CancellationToken ct)
+    {
+        if (await folderStore.AdjustCountsAsync(folderId, unreadDelta, totalDelta, ct) is { } counts)
+            FolderCountsChanged?.Invoke(this, new FolderCountsChangedEventArgs(folderId, counts.Unread, counts.Total));
+    }
+
     public async Task RefreshFlaggedFolderCountAsync(Guid accountId, CancellationToken ct)
     {
         var folders = await folderStore.GetByAccountAsync(accountId, ct);

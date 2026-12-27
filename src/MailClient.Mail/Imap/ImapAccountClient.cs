@@ -154,16 +154,38 @@ public sealed class ImapAccountClient : IImapAccountClient
             .ToList();
     }
 
-    public async Task<(string? TextBody, string? HtmlBody)> FetchBodyAsync(string imapFullName, uint uid, CancellationToken ct)
+    public async Task<MessageBody> FetchBodyAsync(string imapFullName, uint uid, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
         if (!folder.IsOpen)
             await folder.OpenAsync(FolderAccess.ReadOnly, ct);
 
         var message = await folder.GetMessageAsync(new UniqueId(uid), ct);
-        return (
+        var html = message.HtmlBody is null ? null : MojibakeFixer.Fix(message.HtmlBody);
+        return new MessageBody(
             message.TextBody is null ? null : MojibakeFixer.Fix(message.TextBody),
-            message.HtmlBody is null ? null : MojibakeFixer.Fix(message.HtmlBody));
+            html,
+            html is null ? new Dictionary<string, byte[]>() : await ReadEmbeddedImagesAsync(message, html, ct));
+    }
+
+    // The whole message was downloaded anyway, so its embedded pictures needn't be fetched again.
+    // Only the ones the HTML mentions: Outlook gives ordinary attachments a content id as well.
+    private static async Task<Dictionary<string, byte[]>> ReadEmbeddedImagesAsync(
+        MimeMessage message, string html, CancellationToken ct)
+    {
+        var images = new Dictionary<string, byte[]>();
+        foreach (var part in message.BodyParts.OfType<MimePart>())
+        {
+            if (part is not { ContentId: { Length: > 0 } contentId, Content: { } content }
+                || !(html.Contains($"cid:{contentId}", StringComparison.OrdinalIgnoreCase)
+                    || html.Contains($"cid:{Uri.EscapeDataString(contentId)}", StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            using var stream = new MemoryStream();
+            await content.DecodeToAsync(stream, ct);
+            images[contentId] = stream.ToArray();
+        }
+        return images;
     }
 
     public async Task<IReadOnlyList<MailAttachment>> FetchAttachmentListAsync(
