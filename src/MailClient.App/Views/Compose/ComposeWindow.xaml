@@ -41,53 +41,48 @@
         <!-- Scrolls on its own when there are many, so they can't push the body out of view. -->
         <ScrollViewer
             Grid.Row="4"
-            MaxHeight="116"
+            MaxHeight="150"
             Margin="0,0,0,8"
             Visibility="{x:Bind AttachmentsVisibility(ViewModel.Attachments.Count), Mode=OneWay}">
             <ItemsRepeater ItemsSource="{x:Bind ViewModel.Attachments}">
                 <ItemsRepeater.Layout>
-                    <UniformGridLayout MinItemWidth="240" MinItemHeight="52" MinColumnSpacing="8" MinRowSpacing="8" />
+                    <UniformGridLayout MinItemWidth="220" MinItemHeight="38" MinColumnSpacing="8" MinRowSpacing="8" />
                 </ItemsRepeater.Layout>
                 <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="compose:ComposeAttachment">
                         <Border
                             BorderBrush="{ThemeResource SurfaceStrokeBrush}"
                             BorderThickness="1"
-                            CornerRadius="12"
-                            Height="52"
-                            Padding="12,0,6,0"
-                            ToolTipService.ToolTip="{x:Bind FileName}">
-                            <Grid ColumnSpacing="10">
+                            CornerRadius="19"
+                            Height="38"
+                            Padding="7,0,3,0"
+                            ToolTipService.ToolTip="{x:Bind shell:AttachmentFiles.Describe(FileName, Size), Mode=OneWay}">
+                            <Grid ColumnSpacing="4">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <FontIcon Glyph="&#xE723;" FontSize="16" />
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{x:Bind FileName}" FontSize="13" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock
-                                        Text="{x:Bind shell:AttachmentFiles.FormatSize(Size), Mode=OneWay}"
-                                        FontSize="11.5"
-                                        Foreground="{ThemeResource TextSecondaryBrush}" />
-                                </StackPanel>
-                                <ProgressRing Grid.Column="2" IsActive="{x:Bind IsLoading, Mode=OneWay}" Width="16" Height="16" />
+                                <shell:FileNameView FileName="{x:Bind FileName}" />
+                                <ProgressRing Grid.Column="1" IsActive="{x:Bind IsLoading, Mode=OneWay}" Visibility="{x:Bind IsLoading, Mode=OneWay}" Width="16" Height="16" />
                                 <FontIcon
-                                    Grid.Column="2"
+                                    Grid.Column="1"
                                     Glyph="&#xE783;"
                                     FontSize="16"
                                     Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                                     AutomationProperties.Name="取得できませんでした"
                                     Visibility="{x:Bind HasFailed, Mode=OneWay}" />
                                 <Button
-                                    Grid.Column="3"
+                                    Grid.Column="2"
                                     Tag="{x:Bind}"
                                     Click="OnRemoveAttachmentClick"
                                     Style="{StaticResource GhostIconButtonStyle}"
+                                    Width="30"
+                                    Height="30"
+                                    CornerRadius="15"
                                     ToolTipService.ToolTip="添付から外す"
-                                    AutomationProperties.Name="添付から外す">
-                                    <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                    AutomationProperties.Name="{x:Bind shell:AttachmentFiles.RemoveLabel(FileName)}">
+                                    <FontIcon Glyph="&#xE711;" FontSize="11" />
                                 </Button>
                             </Grid>
                         </Border>
@@ -105,12 +100,20 @@
             ScrollViewer.VerticalScrollBarVisibility="Auto"
             Margin="0,0,0,8" />
 
-        <Button Grid.Row="6" Click="OnAttachClick" HorizontalAlignment="Left" AutomationProperties.Name="ファイルを添付">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <FontIcon Glyph="&#xE723;" FontSize="14" />
-                <TextBlock Text="ファイルを添付" />
-            </StackPanel>
-        </Button>
+        <StackPanel Grid.Row="6" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Left">
+            <Button Click="OnAttachClick" AutomationProperties.Name="ファイルを添付">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon Glyph="&#xE723;" FontSize="14" />
+                    <TextBlock Text="ファイルを添付" />
+                </StackPanel>
+            </Button>
+            <TextBlock
+                Text="{x:Bind TotalText(ViewModel.TotalAttachmentBytes), Mode=OneWay}"
+                FontSize="12"
+                Foreground="{ThemeResource TextSecondaryBrush}"
+                VerticalAlignment="Center"
+                Visibility="{x:Bind AttachmentsVisibility(ViewModel.Attachments.Count), Mode=OneWay}" />
+        </StackPanel>
 
         <StackPanel Grid.Row="6" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
             <ProgressRing IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Width="16" Height="16" VerticalAlignment="Center" />

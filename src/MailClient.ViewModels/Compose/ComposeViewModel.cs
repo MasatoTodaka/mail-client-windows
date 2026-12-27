@@ -29,6 +29,9 @@ public sealed partial class ComposeViewModel(
     public ObservableCollection<ComposeAttachment> Attachments { get; } = [];
 
     [ObservableProperty]
+    private long _totalAttachmentBytes;
+
+    [ObservableProperty]
     private string _to = string.Empty;
 
     [ObservableProperty]
@@ -93,10 +96,17 @@ public sealed partial class ComposeViewModel(
             else
                 Attachments.Add(new ComposeAttachment(file.Name, MimeTypes.GetMimeType(file.Name)) { Path = path, Size = file.Length });
         }
+        UpdateTotal();
     }
 
     [RelayCommand]
-    private void RemoveAttachment(ComposeAttachment attachment) => Attachments.Remove(attachment);
+    private void RemoveAttachment(ComposeAttachment attachment)
+    {
+        Attachments.Remove(attachment);
+        UpdateTotal();
+    }
+
+    private void UpdateTotal() => TotalAttachmentBytes = Attachments.Sum(a => a.Size);
 
     // Fills in the original message's attachments in the background; sending waits for them.
     public Task AddForwardedAttachmentsAsync(
@@ -115,6 +125,7 @@ public sealed partial class ComposeViewModel(
                 Attachments.Add(target);
                 pending.Add((source, target));
             }
+            UpdateTotal();
         }
         catch (Exception ex)
         {
@@ -131,6 +142,7 @@ public sealed partial class ComposeViewModel(
             {
                 target.Path = await download(source);
                 target.Size = new FileInfo(target.Path).Length;
+                UpdateTotal();
             }
             catch (Exception ex)
             {

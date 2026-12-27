@@ -1,3 +1,4 @@
+using MailClient.Core.Text;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Windows.Storage;
@@ -43,6 +44,22 @@ public static class AttachmentFiles
             await Task.Run(() => File.Copy(path, destination.Path, overwrite: true)); // keeps the mark
     }
 
+    public static async Task<string?> PickFolderAsync(XamlRoot xamlRoot)
+    {
+        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.Downloads };
+        picker.FileTypeFilter.Add("*");
+        var windowId = xamlRoot.ContentIslandEnvironment.AppWindowId;
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, Win32Interop.GetWindowFromWindowId(windowId));
+        return (await picker.PickSingleFolderAsync())?.Path;
+    }
+
+    // Nobody confirms each name here, so files already in the folder are never replaced.
+    public static Task SaveIntoAsync(string path, string folder) => Task.Run(() =>
+    {
+        MarkAsFromInternet(path);
+        File.Copy(path, SafeFileName.UniquePath(folder, Path.GetFileName(path)), overwrite: false); // keeps the mark
+    });
+
     public static async Task<IReadOnlyList<string>> PickAsync(WindowId windowId)
     {
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
@@ -50,6 +67,10 @@ public static class AttachmentFiles
         WinRT.Interop.InitializeWithWindow.Initialize(picker, Win32Interop.GetWindowFromWindowId(windowId));
         return (await picker.PickMultipleFilesAsync()).Select(file => file.Path).ToList();
     }
+
+    public static string RemoveLabel(string fileName) => $"{fileName} を添付から外す";
+
+    public static string Describe(string fileName, long size) => $"{fileName}（{FormatSize(size)}）";
 
     public static string FormatSize(long bytes) => bytes switch
     {

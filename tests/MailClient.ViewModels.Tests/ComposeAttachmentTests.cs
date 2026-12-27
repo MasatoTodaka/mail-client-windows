@@ -1,6 +1,7 @@
 using MailClient.Core;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
+using MailClient.Core.Text;
 using MailClient.ViewModels.Compose;
 using MimeKit;
 using Xunit;
@@ -70,6 +71,10 @@ public sealed class ComposeAttachmentTests : IDisposable
         _viewModel.AddFiles([Write("one.bin", [1])]);
         Assert.Single(_viewModel.Attachments);
         Assert.Contains("one.bin", _viewModel.ErrorMessage);
+        Assert.Equal(ComposeViewModel.MaxAttachmentBytes, _viewModel.TotalAttachmentBytes);
+
+        _viewModel.RemoveAttachmentCommand.Execute(_viewModel.Attachments[0]);
+        Assert.Equal(0, _viewModel.TotalAttachmentBytes);
     }
 
     [Fact]
@@ -126,6 +131,15 @@ public sealed class ComposeAttachmentTests : IDisposable
 
         Assert.Empty(_queued);
         Assert.Contains("offline", _viewModel.ErrorMessage);
+    }
+
+    [Fact]
+    public void UniquePath_NeverPointsAtAnExistingFile()
+    {
+        Assert.Equal(Path.Combine(_root, "a.pdf"), SafeFileName.UniquePath(_root, "a.pdf"));
+        Write("a.pdf", []);
+        Write("a (2).pdf", []);
+        Assert.Equal(Path.Combine(_root, "a (3).pdf"), SafeFileName.UniquePath(_root, "a.pdf"));
     }
 
     private Func<Task<IReadOnlyList<MailAttachment>>> List(string name, string type = "application/pdf") =>

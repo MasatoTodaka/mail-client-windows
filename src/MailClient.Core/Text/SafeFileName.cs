@@ -16,6 +16,15 @@ public static class SafeFileName
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     };
 
+    // "report.pdf", or "report (2).pdf" when the folder already has one, and so on.
+    public static string UniquePath(string directory, string fileName)
+    {
+        var path = Path.Combine(directory, fileName);
+        for (var n = 2; Path.Exists(path); n++)
+            path = Path.Combine(directory, $"{Path.GetFileNameWithoutExtension(fileName)} ({n}){Path.GetExtension(fileName)}");
+        return path;
+    }
+
     public static string From(string? name)
     {
         // Format characters include the right-to-left override used to disguise "exe" as "pdf".

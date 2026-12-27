@@ -39,6 +39,8 @@
                 Visibility="{x:Bind NoSelectionVisibility(ViewModel.SelectedMessage), Mode=OneWay}" />
 
             <StackPanel
+                x:Name="MessageHeader"
+                SizeChanged="OnMessageHeaderSizeChanged"
                 Grid.Row="0"
                 Padding="40,24,40,16"
                 Spacing="20"
@@ -126,65 +128,90 @@
                         VerticalAlignment="Top" />
                 </Grid>
 
-                <!-- Scrolls on its own when there are many, so they can't push the body out of view. -->
-                <ScrollViewer
-                    MaxHeight="116"
+                <!-- One row of chips; the ones that don't fit are behind "+N件" (see UpdateAttachmentChips). -->
+                <Grid
+                    ColumnSpacing="8"
                     Visibility="{x:Bind ViewModel.HasAttachments, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Attachments}">
-                        <ItemsRepeater.Layout>
-                            <UniformGridLayout MinItemWidth="260" MinItemHeight="52" MinColumnSpacing="8" MinRowSpacing="8" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="models:MailAttachment">
-                                <Border
-                                    BorderBrush="{ThemeResource SurfaceStrokeBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="12">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button
-                                            Grid.Column="0"
-                                            Tag="{x:Bind}"
-                                            Click="OnOpenAttachmentClick"
-                                            Height="50"
-                                            Padding="12,0,4,0"
-                                            HorizontalAlignment="Stretch"
-                                            HorizontalContentAlignment="Stretch"
-                                            Background="Transparent"
-                                            BorderThickness="0"
-                                            ToolTipService.ToolTip="{x:Bind FileName}"
-                                            AutomationProperties.Name="{x:Bind FileName}">
-                                            <Grid ColumnSpacing="10">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <FontIcon Glyph="&#xE723;" FontSize="16" />
-                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                    <TextBlock Text="{x:Bind FileName}" FontSize="13" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{x:Bind local:AttachmentFiles.FormatSize(Size)}" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </Button>
-                                        <Button
-                                            Grid.Column="1"
-                                            Tag="{x:Bind}"
-                                            Click="OnSaveAttachmentClick"
-                                            Margin="0,0,6,0"
-                                            Style="{StaticResource GhostIconButtonStyle}"
-                                            ToolTipService.ToolTip="名前を付けて保存"
-                                            AutomationProperties.Name="名前を付けて保存">
-                                            <FontIcon Glyph="&#xE896;" FontSize="16" />
-                                        </Button>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
-                </ScrollViewer>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <!-- Three rows and a glimpse of the fourth, so it's clear there is more. -->
+                    <ScrollViewer x:Name="AttachmentScroller" MaxHeight="150">
+                        <ItemsRepeater x:Name="AttachmentChips">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout
+                                    x:Name="AttachmentChipLayout"
+                                    ItemsStretch="Fill"
+                                    MinItemWidth="160"
+                                    MinItemHeight="38"
+                                    MinColumnSpacing="8"
+                                    MinRowSpacing="8" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="models:MailAttachment">
+                                    <Button
+                                        Tag="{x:Bind}"
+                                        Click="OnOpenAttachmentClick"
+                                        Height="38"
+                                        Padding="7,0,12,0"
+                                        CornerRadius="19"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        Background="Transparent"
+                                        BorderBrush="{ThemeResource SurfaceStrokeBrush}"
+                                        ToolTipService.ToolTip="{x:Bind local:AttachmentFiles.Describe(FileName, Size)}"
+                                        AutomationProperties.Name="{x:Bind local:AttachmentFiles.Describe(FileName, Size)}">
+                                        <Button.ContextFlyout>
+                                            <MenuFlyout>
+                                                <MenuFlyoutItem Text="開く" Tag="{x:Bind}" Click="OnOpenAttachmentClick">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xE8A7;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <MenuFlyoutItem Text="名前を付けて保存" Tag="{x:Bind}" Click="OnSaveAttachmentClick">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xE896;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                            </MenuFlyout>
+                                        </Button.ContextFlyout>
+                                        <local:FileNameView FileName="{x:Bind FileName}" />
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </ScrollViewer>
+                    <Button
+                        x:Name="MoreAttachmentsButton"
+                        Grid.Column="1"
+                        Click="OnMoreAttachmentsClick"
+                        Style="{StaticResource PillButtonStyle}"
+                        Width="66"
+                        Height="38"
+                        Padding="0"
+                        CornerRadius="19"
+                        FontSize="13"
+                        VerticalAlignment="Top" />
+                    <Button
+                        x:Name="SaveAllButton"
+                        Grid.Column="2"
+                        Click="OnSaveAllAttachmentsClick"
+                        AutomationProperties.Name="{x:Bind SaveAllText.Text, Mode=OneWay}"
+                        Width="128"
+                        Height="38"
+                        Padding="0"
+                        CornerRadius="19"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        VerticalAlignment="Top">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE896;" FontSize="14" Foreground="{ThemeResource AccentBrush}" />
+                            <TextBlock x:Name="SaveAllText" FontSize="13" Foreground="{ThemeResource AccentBrush}" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
 
                 <TextBlock
                     Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"

@@ -20,6 +20,7 @@ public sealed partial class ReadingPaneView : UserControl
     {
         ViewModel = App.Services.GetRequiredService<ReadingPaneViewModel>();
         InitializeComponent();
+        ViewModel.Attachments.CollectionChanged += (_, _) => OnAttachmentsChanged();
 
         // async void by nature: anything thrown here would surface on the UI thread's unhandled
         // exception path, so each branch contains its own failures.
@@ -289,10 +290,98 @@ public sealed partial class ReadingPaneView : UserControl
     private async void OnSaveAttachmentClick(object sender, RoutedEventArgs e) =>
         await WithAttachmentFileAsync(sender, path => AttachmentFiles.SaveCopyAsync(path, XamlRoot));
 
+    // ---- Attachment chips --------------------------------------------------------------------
+
+    private const double ChipMinWidth = 160, ChipMaxWidth = 260, ChipSpacing = 8;
+    private bool _allAttachmentsShown;
+
+    private void OnAttachmentsChanged()
+    {
+        if (ViewModel.Attachments.Count == 0) // another message is being opened
+            _allAttachmentsShown = false;
+        AttachmentChips.ItemsSource = null;
+        SaveAllText.Text = ViewModel.Attachments.Count > 1 ? "すべて保存" : "保存";
+        UpdateAttachmentChips();
+    }
+
+    private void OnMessageHeaderSizeChanged(object sender, SizeChangedEventArgs e) => UpdateAttachmentChips();
+
+    private void OnMoreAttachmentsClick(object sender, RoutedEventArgs e)
+    {
+        _allAttachmentsShown = !_allAttachmentsShown;
+        UpdateAttachmentChips();
+    }
+
+    // Works from the header's width: the row's own depends on the outcome, and wouldn't shrink.
+    private void UpdateAttachmentChips()
+    {
+        var count = ViewModel.Attachments.Count;
+        // Two spacings: the row keeps the one around "+N件" even while that is collapsed.
+        var width = MessageHeader.ActualWidth - MessageHeader.Padding.Left - MessageHeader.Padding.Right - SaveAllButton.Width - 2 * ChipSpacing;
+        if (count == 0 || width <= MoreAttachmentsButton.Width)
+            return;
+
+        static int Fitting(double width) => Math.Max(1, (int)((width + ChipSpacing) / (ChipMinWidth + ChipSpacing)));
+
+        var fitsInOneRow = Fitting(width) >= count;
+        if (!fitsInOneRow)
+            width -= MoreAttachmentsButton.Width;
+        var columns = fitsInOneRow ? count : Fitting(width);
+        var shown = fitsInOneRow || _allAttachmentsShown ? count : columns;
+
+        // The layout stretches the chips to the width given here, in exactly this many columns.
+        AttachmentScroller.Width = Math.Min(width, columns * (ChipMaxWidth + ChipSpacing) - ChipSpacing);
+        AttachmentChipLayout.MaximumRowsOrColumns = columns;
+        AttachmentChipLayout.MinItemWidth = Math.Max(1, Math.Floor(AttachmentScroller.Width / columns) - ChipSpacing);
+        MoreAttachmentsButton.Visibility = fitsInOneRow ? Visibility.Collapsed : Visibility.Visible;
+        MoreAttachmentsButton.Content = _allAttachmentsShown ? "閉じる" : $"+{count - shown}件";
+
+        // Resizing the window calls this constantly; the chips are only rebuilt when needed.
+        if (AttachmentChips.ItemsSource is not List<MailAttachment> current || current.Count != shown)
+            AttachmentChips.ItemsSource = ViewModel.Attachments.Take(shown).ToList();
+    }
+
+    private async void OnSaveAllAttachmentsClick(object sender, RoutedEventArgs e)
+    {
+        var message = ViewModel.SelectedMessage;
+        var attachments = ViewModel.Attachments.ToList();
+        if (message is null || attachments.Count == 0)
+            return;
+
+        SaveAllButton.IsEnabled = false;
+        ViewModel.ErrorMessage = null;
+        var result = SaveAllText.Text;
+        try
+        {
+            if (attachments.Count == 1)
+            {
+                await AttachmentFiles.SaveCopyAsync(await ViewModel.DownloadAttachmentAsync(message, attachments[0]), XamlRoot);
+            }
+            else if (await AttachmentFiles.PickFolderAsync(XamlRoot) is { } folder)
+            {
+                SaveAllText.Text = "保存中…";
+                foreach (var attachment in attachments)
+                    await AttachmentFiles.SaveIntoAsync(await ViewModel.DownloadAttachmentAsync(message, attachment), folder);
+                result = "保存しました";
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = $"添付ファイルを保存できませんでした: {ex.Message}";
+        }
+        finally
+        {
+            // Another message may be open by now, whose own label is already in place.
+            if (ReferenceEquals(ViewModel.SelectedMessage, message))
+                SaveAllText.Text = result;
+            SaveAllButton.IsEnabled = true;
+        }
+    }
+
     // Disables the clicked button meanwhile, so an impatient second click doesn't download twice.
     private async Task WithAttachmentFileAsync(object sender, Func<string, Task> action)
     {
-        if (sender is not Button { Tag: MailAttachment attachment } button)
+        if (sender is not Control { Tag: MailAttachment attachment } button)
             return;
 
         button.IsEnabled = false;
