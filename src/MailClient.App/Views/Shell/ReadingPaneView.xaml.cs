@@ -400,22 +400,39 @@ public sealed partial class ReadingPaneView : UserControl
         }
     }
 
-    private void OnReplyClick(object sender, RoutedEventArgs e) => OpenCompose(ComposeMode.Reply);
+    private async void OnReplyClick(object sender, RoutedEventArgs e) => await OpenComposeAsync(ComposeMode.Reply);
 
-    private void OnReplyAllClick(object sender, RoutedEventArgs e) => OpenCompose(ComposeMode.ReplyAll);
+    private async void OnReplyAllClick(object sender, RoutedEventArgs e) => await OpenComposeAsync(ComposeMode.ReplyAll);
 
-    private void OnForwardClick(object sender, RoutedEventArgs e) => OpenCompose(ComposeMode.Forward);
+    private async void OnForwardClick(object sender, RoutedEventArgs e) => await OpenComposeAsync(ComposeMode.Forward);
 
-    private void OpenCompose(ComposeMode mode)
+    private bool _isOpeningCompose;
+
+    private async Task OpenComposeAsync(ComposeMode mode)
     {
         var sourceMessage = ViewModel.SelectedMessage;
-        if (sourceMessage is null)
+        if (sourceMessage is null || _isOpeningCompose)
             return;
 
-        var quotedBody = ViewModel.IsHtml ? null : ViewModel.PlainTextBody;
+        string? quotedBody = null;
+        string? quoteError = null;
+        _isOpeningCompose = true;
+        try
+        {
+            quotedBody = await ViewModel.GetQuotableBodyAsync();
+        }
+        catch (Exception ex)
+        {
+            quoteError = $"元のメールの本文を取得できなかったため、引用していません: {ex.Message}";
+        }
+        finally
+        {
+            _isOpeningCompose = false;
+        }
 
         var composeViewModel = App.Services.GetRequiredService<ComposeViewModel>();
         composeViewModel.Prepare(mode, sourceMessage, quotedBody);
+        composeViewModel.ErrorMessage = quoteError;
         if (mode == ComposeMode.Forward)
             _ = composeViewModel.AddForwardedAttachmentsAsync(
                 () => ViewModel.GetAttachmentsAsync(sourceMessage),

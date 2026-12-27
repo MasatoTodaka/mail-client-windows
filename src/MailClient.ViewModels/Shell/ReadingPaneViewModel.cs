@@ -65,6 +65,21 @@ public sealed partial class ReadingPaneViewModel(
     // message list can refresh the corresponding row (or remove it, if it moved elsewhere).
     public event EventHandler? MessageStateChanged;
 
+    private Task<(string? Text, string? Html)>? _body;
+
+    // The open message's text for a reply or forward, waiting for the body if it's still loading.
+    // From the HTML when there is any: that is what the user is looking at, while the plain text
+    // next to it is sometimes just "please view this as HTML". Throws if the body can't be loaded.
+    public async Task<string> GetQuotableBodyAsync()
+    {
+        if (_body is not { } loading)
+            return string.Empty;
+
+        var (text, html) = await loading;
+        var quotable = await Task.Run(() => HtmlToText.Convert(html));
+        return quotable.Length > 0 ? quotable : (text ?? string.Empty).ReplaceLineEndings("\n").TrimEnd();
+    }
+
     public async Task LoadAsync(MailMessage message)
     {
         SelectedMessage = message;
@@ -80,9 +95,10 @@ public sealed partial class ReadingPaneViewModel(
         IsBusy = true;
         try
         {
-            var (textBody, htmlBody) = message.IsBodyDownloaded
-                ? await ReadCachedBodyAsync(message)
-                : await FetchAndCacheBodyAsync(message);
+            var loading = _body = message.IsBodyDownloaded
+                ? ReadCachedBodyAsync(message)
+                : FetchAndCacheBodyAsync(message);
+            var (textBody, htmlBody) = await loading;
 
             await EnsureSnippetAsync(message, textBody, htmlBody);
 

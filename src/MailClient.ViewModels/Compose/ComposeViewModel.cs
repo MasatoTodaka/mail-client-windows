@@ -206,7 +206,7 @@ public sealed partial class ComposeViewModel(
             foreach (var address in SplitAddresses(Cc))
                 mimeMessage.Cc.Add(MailboxAddress.Parse(address));
             mimeMessage.Subject = Subject;
-            var body = Body;
+            var body = Body.ReplaceLineEndings("\r\n"); // an edited TextBox separates lines with a bare CR
 
             Directory.CreateDirectory(appDataPaths.OutboxDirectory);
             var actionId = Guid.NewGuid();
