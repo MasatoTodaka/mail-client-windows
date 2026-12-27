@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master, "claude/clever-mendel-y2b0qu"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      # Each project runs even if an earlier one failed, so one run shows every failure.
+      - name: Data
+        run: dotnet test tests/MailClient.Data.Tests
+
+      - name: ViewModels
+        if: ${{ !cancelled() }}
+        run: dotnet test tests/MailClient.ViewModels.Tests
+
+      - name: Infrastructure
+        if: ${{ !cancelled() }}
+        run: dotnet test tests/MailClient.Infrastructure.Tests
+
+  # The same build as release.yml, minus signing and packaging: needs no secrets, and catches
+  # XAML and Windows-only code that the tests don't cover.
+  build:
+    name: App build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Restore
+        run: msbuild MailClient.sln /t:Restore /p:Configuration=Release /p:Platform=x64
+
+      - name: Build
+        run: >
+          msbuild src/MailClient.App/MailClient.App.csproj /t:Build
+          /p:Configuration=Release /p:Platform=x64
+          /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false

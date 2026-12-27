@@ -49,6 +49,8 @@ dotnet test tests/MailClient.Infrastructure.Tests
 dotnet test tests/MailClient.ViewModels.Tests
 ```
 
+プルリクエストと `master` への push では、GitHub Actions が Windows 上でテストとアプリのビルドを実行します。
+
 `v*` タグを push すると、GitHub Actions（[.github/workflows](.github/workflows)）が署名済み MSIX をビルドして Release に載せます。
 
 ## 構成
