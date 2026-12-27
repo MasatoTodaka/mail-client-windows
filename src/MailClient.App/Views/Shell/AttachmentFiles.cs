@@ -43,7 +43,15 @@ public static class AttachmentFiles
             await Task.Run(() => File.Copy(path, destination.Path, overwrite: true)); // keeps the mark
     }
 
-    public static string FormatSize(int bytes) => bytes switch
+    public static async Task<IReadOnlyList<string>> PickAsync(WindowId windowId)
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, Win32Interop.GetWindowFromWindowId(windowId));
+        return (await picker.PickMultipleFilesAsync()).Select(file => file.Path).ToList();
+    }
+
+    public static string FormatSize(long bytes) => bytes switch
     {
         < 1024 => $"{bytes} B",
         < 1024 * 1024 => $"{bytes / 1024.0:0} KB",
