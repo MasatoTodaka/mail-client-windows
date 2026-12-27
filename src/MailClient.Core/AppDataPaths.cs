@@ -11,4 +11,8 @@ public sealed class AppDataPaths(string rootDirectory)
     public string BodiesDirectory => Path.Combine(RootDirectory, "Bodies");
     public string OutboxDirectory => Path.Combine(RootDirectory, "Outbox");
     public string LogosDirectory => Path.Combine(RootDirectory, "Logos");
+
+    // Attachments are opened by other apps, which can't see this packaged app's redirected
+    // LocalApplicationData, so MailClient.App points this at a folder they can reach.
+    public string AttachmentsDirectory { get; set; } = Path.Combine(rootDirectory, "Attachments");
 }

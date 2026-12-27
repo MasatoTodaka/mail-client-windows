@@ -1,0 +1,135 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.RegularExpressions;
+using MailClient.Core.Models;
+using MailClient.Mail.Imap;
+using Xunit;
+
+namespace MailClient.Infrastructure.Tests;
+
+// Runs the real MailKit client against a scripted IMAP server on localhost.
+public sealed class ImapAttachmentTests
+{
+    private static readonly byte[] Pdf = Encoding.ASCII.GetBytes("%PDF-1.4 test file");
+
+    // HTML with an embedded logo, a PDF sent as inline (as Apple Mail does) and a regular one
+    // with an encoded Japanese name.
+    private const string Structure =
+        "((\"text\" \"html\" (\"charset\" \"utf-8\") NIL NIL \"7bit\" 20 1 NIL NIL NIL NIL)" +
+        "(\"image\" \"png\" (\"name\" \"logo.png\") \"<logo@x>\" NIL \"base64\" 100 NIL (\"inline\" (\"filename\" \"logo.png\")) NIL NIL)" +
+        " \"related\" (\"boundary\" \"r\") NIL NIL NIL)" +
+        "(\"application\" \"pdf\" (\"name\" \"inline.pdf\") NIL NIL \"base64\" 24 NIL (\"inline\" (\"filename\" \"inline.pdf\")) NIL NIL)" +
+        "(\"application\" \"pdf\" NIL NIL NIL \"base64\" 7800 NIL (\"attachment\" (\"filename*\" \"utf-8''%E8%AB%8B%E6%B1%82%E6%9B%B8.pdf\")) NIL NIL)";
+
+    [Fact]
+    public async Task ListsPdfs_IncludingInlineOnes_ButNotEmbeddedImages()
+    {
+        using var server = new ScriptedImapServer("id@x");
+        using var client = await server.ConnectAsync();
+
+        var attachments = await client.FetchAttachmentListAsync("INBOX", Message("id@x"), default);
+
+        Assert.Equal(["inline.pdf", "請求書.pdf"], attachments.Select(a => a.FileName));
+        Assert.Equal(["2", "3"], attachments.Select(a => a.PartSpecifier));
+        Assert.All(attachments, a => Assert.Equal("application/pdf", a.ContentType));
+        Assert.Equal(5700, attachments[1].Size);
+    }
+
+    [Fact]
+    public async Task Download_WritesTheDecodedFile()
+    {
+        using var server = new ScriptedImapServer("id@x");
+        using var client = await server.ConnectAsync();
+        var message = Message("id@x");
+        var attachment = (await client.FetchAttachmentListAsync("INBOX", message, default))[0];
+
+        using var stream = new MemoryStream();
+        await client.DownloadAttachmentAsync("INBOX", message, attachment, stream, default);
+
+        Assert.Equal(Pdf, stream.ToArray());
+    }
+
+    [Fact]
+    public async Task RefusesAnotherMessageThatHasTheSameUid()
+    {
+        using var server = new ScriptedImapServer("other@x");
+        using var client = await server.ConnectAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => client.FetchAttachmentListAsync("INBOX", Message("id@x"), default));
+    }
+
+    private static MailMessage Message(string messageId) => new()
+    {
+        Id = Guid.NewGuid(), AccountId = Guid.NewGuid(), FolderId = Guid.NewGuid(), Uid = 7, MessageId = messageId,
+        Subject = "", FromDisplay = "", FromAddress = "", ToRecipients = "", Date = DateTimeOffset.UtcNow,
+    };
+
+    private sealed class ScriptedImapServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly string _messageId;
+
+        public ScriptedImapServer(string messageId)
+        {
+            _messageId = messageId;
+            _listener.Start();
+            _ = ServeAsync();
+        }
+
+        public async Task<ImapAccountClient> ConnectAsync()
+        {
+            var client = new ImapAccountClient();
+            await client.ConnectAsync(new Account
+            {
+                Id = Guid.NewGuid(), DisplayName = "t", EmailAddress = "t@x",
+                ImapHost = "127.0.0.1", ImapPort = ((IPEndPoint)_listener.LocalEndpoint).Port,
+                ImapSecurity = SecurityMode.None, ImapUsername = "t",
+                SmtpHost = "x", SmtpPort = 25, SmtpSecurity = SecurityMode.None, SmtpUsername = "t",
+            }, "p", new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token);
+            return client;
+        }
+
+        public void Dispose() => _listener.Stop();
+
+        private async Task ServeAsync()
+        {
+            using var tcp = await _listener.AcceptTcpClientAsync();
+            using var reader = new StreamReader(tcp.GetStream(), Encoding.ASCII);
+            using var writer = new StreamWriter(tcp.GetStream(), new ASCIIEncoding()) { AutoFlush = true, NewLine = "\r\n" };
+            await writer.WriteLineAsync("* OK [CAPABILITY IMAP4rev1] ready");
+
+            while (await reader.ReadLineAsync() is { } line)
+            {
+                var tag = line.Split(' ')[0];
+                var command = line[(tag.Length + 1)..];
+                if (command.StartsWith("CAPABILITY"))
+                    await writer.WriteLineAsync("* CAPABILITY IMAP4rev1");
+                else if (command.StartsWith("LIST"))
+                    await writer.WriteLineAsync(command.Contains("INBOX") ? "* LIST () \"/\" INBOX" : "* LIST (\\Noselect) \"/\" \"\"");
+                else if (command.StartsWith("EXAMINE") || command.StartsWith("SELECT"))
+                    await writer.WriteLineAsync("* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* FLAGS (\\Seen)");
+                else if (command.Contains("BODYSTRUCTURE"))
+                    await writer.WriteLineAsync(
+                        $"* 1 FETCH (UID 7 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\") BODYSTRUCTURE ({Structure} \"mixed\" (\"boundary\" \"m\") NIL NIL NIL))");
+                else if (command.Contains("BODY.PEEK[2"))
+                    await WritePartAsync(writer, command);
+
+                await writer.WriteLineAsync(command.StartsWith("EXAMINE") ? $"{tag} OK [READ-ONLY] done" : $"{tag} OK done");
+            }
+        }
+
+        private static async Task WritePartAsync(StreamWriter writer, string command)
+        {
+            var sections = Regex.Matches(command, @"BODY\.PEEK\[([^\]]+)\]").Select(m => m.Groups[1].Value).Select(section =>
+            {
+                var data = section.EndsWith("MIME")
+                    ? "Content-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                    : Convert.ToBase64String(Pdf);
+                return $"BODY[{section}] {{{data.Length}}}\r\n{data}";
+            });
+            await writer.WriteLineAsync($"* 1 FETCH (UID 7 {string.Join(' ', sections)})");
+        }
+    }
+}

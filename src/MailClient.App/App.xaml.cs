@@ -48,6 +48,11 @@ public partial class App : Application
             .Build();
 
         Services = _host.Services;
+
+        // A real path other apps can open files from, unlike the redirected LocalApplicationData.
+        // Being temporary, Windows may clean it up; attachments are simply downloaded again.
+        Services.GetRequiredService<AppDataPaths>().AttachmentsDirectory =
+            Path.Combine(Windows.Storage.ApplicationData.Current.TemporaryFolder.Path, "Attachments");
     }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)

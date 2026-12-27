@@ -1,5 +1,6 @@
 using MailClient.App.Views.Compose;
 using MailClient.App.Views.Converters;
+using MailClient.Core.Models;
 using MailClient.ViewModels.Compose;
 using MailClient.ViewModels.Shell;
 using Microsoft.Extensions.DependencyInjection;
@@ -249,6 +250,38 @@ public sealed partial class ReadingPaneView : UserControl
     private string SenderInitial(string? fromDisplay) => SenderAvatar.Initial(fromDisplay);
 
     private Brush SenderAvatarColor(string? fromDisplay) => SenderAvatar.ColorFor(fromDisplay);
+
+    private async void OnOpenAttachmentClick(object sender, RoutedEventArgs e) =>
+        await WithAttachmentFileAsync(sender, async path =>
+        {
+            if (!await AttachmentFiles.OpenAsync(path))
+                ViewModel.ErrorMessage = "このファイルは直接開けません。保存してから開いてください。";
+        });
+
+    private async void OnSaveAttachmentClick(object sender, RoutedEventArgs e) =>
+        await WithAttachmentFileAsync(sender, path => AttachmentFiles.SaveCopyAsync(path, XamlRoot));
+
+    // Disables the clicked button meanwhile, so an impatient second click doesn't download twice.
+    private async Task WithAttachmentFileAsync(object sender, Func<string, Task> action)
+    {
+        if (sender is not Button { Tag: MailAttachment attachment } button)
+            return;
+
+        button.IsEnabled = false;
+        try
+        {
+            if (await ViewModel.GetAttachmentFileAsync(attachment) is { } path)
+                await action(path);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = $"添付ファイルを処理できませんでした: {ex.Message}";
+        }
+        finally
+        {
+            button.IsEnabled = true;
+        }
+    }
 
     private void OnReplyClick(object sender, RoutedEventArgs e) => OpenCompose(ComposeMode.Reply);
 

@@ -5,6 +5,8 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:converters="using:MailClient.App.Views.Converters"
+    xmlns:models="using:MailClient.Core.Models"
+    xmlns:local="using:MailClient.App.Views.Shell"
     mc:Ignorable="d">
 
     <UserControl.Resources>
@@ -123,6 +125,66 @@
                         FontSize="12.5"
                         VerticalAlignment="Top" />
                 </Grid>
+
+                <!-- Scrolls on its own when there are many, so they can't push the body out of view. -->
+                <ScrollViewer
+                    MaxHeight="116"
+                    Visibility="{x:Bind ViewModel.HasAttachments, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Attachments}">
+                        <ItemsRepeater.Layout>
+                            <UniformGridLayout MinItemWidth="260" MinItemHeight="52" MinColumnSpacing="8" MinRowSpacing="8" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="models:MailAttachment">
+                                <Border
+                                    BorderBrush="{ThemeResource SurfaceStrokeBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button
+                                            Grid.Column="0"
+                                            Tag="{x:Bind}"
+                                            Click="OnOpenAttachmentClick"
+                                            Height="50"
+                                            Padding="12,0,4,0"
+                                            HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Stretch"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            ToolTipService.ToolTip="{x:Bind FileName}"
+                                            AutomationProperties.Name="{x:Bind FileName}">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon Glyph="&#xE723;" FontSize="16" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{x:Bind FileName}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{x:Bind local:AttachmentFiles.FormatSize(Size)}" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Button>
+                                        <Button
+                                            Grid.Column="1"
+                                            Tag="{x:Bind}"
+                                            Click="OnSaveAttachmentClick"
+                                            Margin="0,0,6,0"
+                                            Style="{StaticResource GhostIconButtonStyle}"
+                                            ToolTipService.ToolTip="名前を付けて保存"
+                                            AutomationProperties.Name="名前を付けて保存">
+                                            <FontIcon Glyph="&#xE896;" FontSize="16" />
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </ScrollViewer>
 
                 <TextBlock
                     Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"

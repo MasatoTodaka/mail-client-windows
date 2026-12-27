@@ -35,6 +35,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IAccountStore, AccountRepository>();
         services.AddSingleton<IFolderStore, FolderRepository>();
         services.AddSingleton<IMessageStore, MessageRepository>();
+        services.AddSingleton<IAttachmentStore, AttachmentRepository>();
         services.AddSingleton<IMailSyncService, MailSyncService>();
         services.AddSingleton<IOutboxStore, OutboxRepository>();
         services.AddSingleton<IOutboxProcessor, OutboxProcessor>();

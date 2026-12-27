@@ -47,6 +47,35 @@ public sealed class MessageRepositoryFtsTriggerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Attachments_AreUnknownUntilSaved_AndSurviveAMessageUpdate()
+    {
+        var messages = new MessageRepository(_db);
+        var attachments = new AttachmentRepository(_db);
+        var message = NewMessage(Guid.NewGuid(), uid: 1, subject: "With a file");
+        await messages.SaveAsync(message, default);
+        Assert.Null(await attachments.GetAsync(message.Id, default));
+
+        await attachments.SaveAsync(message.Id, [], default);
+        Assert.Empty((await attachments.GetAsync(message.Id, default))!);
+
+        MailAttachment File(string name) => new()
+        {
+            Id = Guid.NewGuid(), MessageId = message.Id, FileName = name,
+            ContentType = "application/pdf", Size = 123, PartSpecifier = "2",
+        };
+        await attachments.SaveAsync(message.Id, [File("old.pdf")], default);
+        await attachments.SaveAsync(message.Id, [File("b.pdf"), File("a.pdf")], default);
+        await messages.SaveAsync(message, default); // what a re-sync does
+
+        var saved = (await attachments.GetAsync(message.Id, default))!;
+        Assert.Equal(["b.pdf", "a.pdf"], saved.Select(a => a.FileName));
+        Assert.Equal((123, "2"), (saved[0].Size, saved[0].PartSpecifier));
+
+        await messages.DeleteAsync(message.Id, default);
+        Assert.Null(await attachments.GetAsync(message.Id, default));
+    }
+
+    [Fact]
     public async Task UpdatingAMessage_DoesNotThrow_AndFtsReflectsTheNewSubject()
     {
         var messageStore = new MessageRepository(_db);
