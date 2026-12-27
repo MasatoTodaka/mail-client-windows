@@ -65,7 +65,8 @@ public sealed class ComposeAttachmentTests : IDisposable
     {
         _viewModel.Body = "一行目\r二行目\r\n三行目\n四行目";
         var text = Assert.IsType<TextPart>((await SendAsync()).Body).Text;
-        Assert.Equal("一行目\r\n二行目\r\n三行目\r\n四行目", text.TrimEnd());
+        // TextPart hands text out with the line endings of the platform the tests run on.
+        Assert.Equal(string.Join(Environment.NewLine, "一行目", "二行目", "三行目", "四行目"), text.TrimEnd());
     }
 
     [Fact]

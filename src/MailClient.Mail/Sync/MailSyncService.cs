@@ -123,6 +123,17 @@ public sealed class MailSyncService(
             var known = depth == SyncDepth.RecentOnly
                 ? await messageStore.GetRefsByServerFolderAsync(folder.Id, ct)
                 : [];
+
+            // UIDs only mean something together with the folder's UIDVALIDITY. If that isn't the
+            // one ours were stored under, find out which message is which first.
+            var uidsChecked = false;
+            var uidsAreCurrent = known.Count == 0 || folder.UidValidity == uidValidity;
+            if (depth == SyncDepth.RecentOnly && !uidsAreCurrent)
+            {
+                uidsAreCurrent = uidsChecked = await RematchAsync(client, folder, known, ct);
+                known = await messageStore.GetRefsByServerFolderAsync(folder.Id, ct);
+            }
+
             var headers = await client.FetchHeadersAsync(folder.ImapFullName, fromUid, toUid, maxCount: RecentHeaderCount, ct);
             var (vanished, missing, changed) = depth == SyncDepth.RecentOnly
                 ? await CompareAsync(client, folder.ImapFullName, known, headers, ct)
@@ -166,7 +177,9 @@ public sealed class MailSyncService(
 
                 // Only the newest messages of a RecentOnly sync represent genuinely new mail;
                 // ExtendBackward is the user deliberately paging into history.
-                if (existing is null && isRecent && isInbox && depth == SyncDepth.RecentOnly)
+                if (existing is null && isRecent && isInbox && depth == SyncDepth.RecentOnly
+                    // Without an id there is no telling whether it was here before the UIDs changed.
+                    && !(uidsChecked && header.MessageId is null))
                     MessageArrived?.Invoke(this, new MessageArrivedEventArgs(toSave));
             }
 
@@ -199,7 +212,8 @@ public sealed class MailSyncService(
                 DisplayName = folder.DisplayName,
                 SpecialUse = folder.SpecialUse,
                 ParentFolderId = folder.ParentFolderId,
-                UidValidity = uidValidity,
+                // Kept as it was, the next RecentOnly sync does the check.
+                UidValidity = depth == SyncDepth.RecentOnly && uidsAreCurrent ? uidValidity : folder.UidValidity,
                 UidNext = uidNext,
                 HighestModSeq = folder.HighestModSeq,
                 UnreadCount = unreadCount,
@@ -217,6 +231,35 @@ public sealed class MailSyncService(
             SyncProgressChanged?.Invoke(this, new SyncProgressEventArgs(account.Id, folder.Id, $"同期エラー: {ex.Message}", isComplete: true));
             throw;
         }
+    }
+
+    // Gives every message known here its current UID, going by Message-Id, and removes those that are
+    // gone. Returns false if the server's answer was incomplete, in which case nothing changes.
+    private async Task<bool> RematchAsync(
+        IImapAccountClient client, MailFolder folder, IReadOnlyList<LocalMessageRef> known, CancellationToken ct)
+    {
+        if (await client.ListMessageIdsAsync(folder.ImapFullName!, ct) is not { } onServer)
+            return false;
+
+        // 0: the folder wasn't renumbered, but single UIDs may be outdated (see migration 10).
+        var wasRenumbered = folder.UidValidity != 0;
+        var correct = known.Where(m => onServer.TryGetValue(m.Uid, out var id) && id == m.MessageId
+            && (id is not null || !wasRenumbered)).ToHashSet();
+        var taken = correct.Select(m => m.Uid).ToHashSet();
+        var free = onServer.Where(e => e.Value is not null && !taken.Contains(e.Key))
+            .GroupBy(e => e.Value!)
+            .ToDictionary(g => g.Key, g => new Queue<uint>(g.Select(e => e.Key).OrderDescending()));
+
+        var corrections = new List<(LocalMessageRef, uint)>();
+        foreach (var message in known.Where(m => !correct.Contains(m)))
+        {
+            if (message.MessageId is not null && free.TryGetValue(message.MessageId, out var uids) && uids.TryDequeue(out var uid))
+                corrections.Add((message, uid));
+            else if (!message.IsMovePending) // that one is the Outbox's to deal with
+                await RemoveVanishedAsync(message, folder.Id, ct);
+        }
+        await messageStore.CorrectUidsAsync(folder.Id, corrections, forgetContent: !wasRenumbered, ct);
+        return true;
     }
 
     // Vanished: known here, but no longer in the folder on the server (deleted or moved on another

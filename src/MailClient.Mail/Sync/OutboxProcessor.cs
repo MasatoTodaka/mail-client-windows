@@ -106,23 +106,21 @@ public sealed class OutboxProcessor(
 
     private async Task ApplyFlagChangeAsync(IImapAccountClient client, OutboxAction action, CancellationToken ct)
     {
-        if (await LocateAsync(client, action, ct) is not var (message, folderFullName, uid))
+        if (await LocateAsync(client, action, ct) is not var (_, folderFullName, uid))
             return;
 
-        // SetFlagsAsync takes the full desired (isRead, isFlagged) state, but this action only
-        // knows about ONE of those two dimensions changing — take the other one from the current
-        // message row so we don't clobber it.
-        var isRead = action.Type switch
+        // Only what the user changed. The other state may be different on the server by now.
+        bool? isRead = action.Type switch
         {
             OutboxActionType.MarkRead => true,
             OutboxActionType.MarkUnread => false,
-            _ => message.IsRead,
+            _ => null,
         };
-        var isFlagged = action.Type switch
+        bool? isFlagged = action.Type switch
         {
             OutboxActionType.MarkFlagged => true,
             OutboxActionType.MarkUnflagged => false,
-            _ => message.IsFlagged,
+            _ => null,
         };
 
         await client.SetFlagsAsync(folderFullName, uid, isRead, isFlagged, ct);

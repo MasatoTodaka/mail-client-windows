@@ -55,6 +55,12 @@ public interface IMessageStore
     // reference was read. Returns whether it was deleted.
     Task<bool> DeleteVanishedAsync(LocalMessageRef message, Guid folderId, CancellationToken ct);
 
+    // Corrects the UIDs of messages in a server folder, all at once since they may trade places.
+    // Skips any that was moved since its reference was read. forgetContent: also drop the cached
+    // body and attachment list, which may have been fetched under the wrong UID.
+    Task CorrectUidsAsync(
+        Guid serverFolderId, IReadOnlyCollection<(LocalMessageRef Message, uint Uid)> corrections, bool forgetContent, CancellationToken ct);
+
     // Takes over read/flagged states from the server. Skips any message that was moved, or marked
     // read or flagged here, since its reference was read.
     Task ApplyServerStatesAsync(IReadOnlyCollection<(LocalMessageRef Message, ServerMessageState State)> changes, CancellationToken ct);

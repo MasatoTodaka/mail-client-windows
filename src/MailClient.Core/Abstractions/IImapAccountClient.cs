@@ -53,7 +53,11 @@ public interface IImapAccountClient : IDisposable
     Task<IReadOnlyDictionary<string, byte[]>> FetchInlineImagesAsync(
         string imapFullName, MailMessage message, IReadOnlyCollection<string> contentIds, CancellationToken ct);
 
-    Task SetFlagsAsync(string imapFullName, uint uid, bool isRead, bool isFlagged, CancellationToken ct);
+    // The Message-Id of every message in the folder, by UID. null = incomplete, as above.
+    Task<IReadOnlyDictionary<uint, string?>?> ListMessageIdsAsync(string imapFullName, CancellationToken ct);
+
+    // null = leave as it is on the server, like all other flags.
+    Task SetFlagsAsync(string imapFullName, uint uid, bool? isRead, bool? isFlagged, CancellationToken ct);
 
     // Returns the UID the message got in the destination, or null if the server doesn't tell.
     Task<uint?> MoveAsync(string imapFullName, uint uid, string destinationFullName, CancellationToken ct);

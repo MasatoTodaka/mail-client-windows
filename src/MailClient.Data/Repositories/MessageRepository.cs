@@ -392,6 +392,52 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task CorrectUidsAsync(
+        Guid serverFolderId, IReadOnlyCollection<(LocalMessageRef Message, uint Uid)> corrections, bool forgetContent, CancellationToken ct)
+    {
+        if (corrections.Count == 0)
+            return;
+
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("$folderId", serverFolderId.ToString());
+        var id = command.Parameters.Add("$id", SqliteType.Text);
+        var uid = command.Parameters.Add("$uid", SqliteType.Integer);
+
+        // Out of the way first (real UIDs are positive), as (folder, uid) is unique.
+        command.CommandText = """
+            UPDATE messages SET uid = -$uid
+            WHERE id = $id AND uid = $uid AND COALESCE(server_folder_id, folder_id) = $folderId;
+            """;
+        foreach (var (message, _) in corrections)
+        {
+            (id.Value, uid.Value) = (message.Id.ToString(), (long)message.Uid);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
+        var forget = forgetContent
+            ? """
+                DELETE FROM attachments WHERE message_id IN (SELECT id FROM messages WHERE id = $id AND uid < 0);
+                UPDATE messages SET is_body_downloaded = 0, body_text_path = NULL, body_html_path = NULL, attachments_listed = 0
+                WHERE id = $id AND uid < 0;
+                """
+            : "";
+        command.CommandText = forget + "UPDATE OR IGNORE messages SET uid = $uid WHERE id = $id AND uid < 0;";
+        foreach (var (message, newUid) in corrections)
+        {
+            (id.Value, uid.Value) = (message.Id.ToString(), (long)newUid);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
+        // The place is taken: the same message has been stored a second time meanwhile.
+        command.CommandText = "DELETE FROM messages WHERE uid < 0 AND COALESCE(server_folder_id, folder_id) = $folderId;";
+        await command.ExecuteNonQueryAsync(ct);
+        await transaction.CommitAsync(ct);
+    }
+
     public async Task ApplyServerStatesAsync(
         IReadOnlyCollection<(LocalMessageRef Message, ServerMessageState State)> changes, CancellationToken ct)
     {

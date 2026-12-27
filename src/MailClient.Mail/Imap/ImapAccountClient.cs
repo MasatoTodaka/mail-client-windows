@@ -190,6 +190,21 @@ public sealed class ImapAccountClient : IImapAccountClient
         return all.ToDictionary(uid => uid, uid => new ServerMessageState(read.Contains(uid), flagged.Contains(uid)));
     }
 
+    public async Task<IReadOnlyDictionary<uint, string?>?> ListMessageIdsAsync(string imapFullName, CancellationToken ct)
+    {
+        var folder = await _client.GetFolderAsync(imapFullName, ct);
+        if (!folder.IsOpen)
+            await folder.OpenAsync(FolderAccess.ReadOnly, ct);
+        if (folder.Count == 0)
+            return new Dictionary<uint, string?>();
+
+        var summaries = await folder.FetchAsync(0, -1, MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope, ct);
+        var ids = new Dictionary<uint, string?>();
+        foreach (var summary in summaries.Where(s => s.Envelope is not null))
+            ids[summary.UniqueId.Id] = summary.Envelope.MessageId;
+        return ids.Count == folder.Count ? ids : null;
+    }
+
     public async Task<uint?> FindUidAsync(string imapFullName, MailMessage message, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
@@ -320,17 +335,23 @@ public sealed class ImapAccountClient : IImapAccountClient
         return (folder, summary.Body);
     }
 
-    public async Task SetFlagsAsync(string imapFullName, uint uid, bool isRead, bool isFlagged, CancellationToken ct)
+    public async Task SetFlagsAsync(string imapFullName, uint uid, bool? isRead, bool? isFlagged, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
         if (folder.Access != FolderAccess.ReadWrite) // FindUidAsync may have opened it read-only
             await folder.OpenAsync(FolderAccess.ReadWrite, ct);
 
-        var flags = MessageFlags.None;
-        if (isRead) flags |= MessageFlags.Seen;
-        if (isFlagged) flags |= MessageFlags.Flagged;
+        await ApplyAsync(isRead, MessageFlags.Seen);
+        await ApplyAsync(isFlagged, MessageFlags.Flagged);
 
-        await folder.SetFlagsAsync(new UniqueId(uid), flags, true, ct);
+        // Adds or removes just that one: setting the flags as a whole would also wipe the ones we
+        // don't deal with, such as "answered".
+        Task ApplyAsync(bool? on, MessageFlags flag) => on switch
+        {
+            true => folder.AddFlagsAsync(new UniqueId(uid), flag, true, ct),
+            false => folder.RemoveFlagsAsync(new UniqueId(uid), flag, true, ct),
+            null => Task.CompletedTask,
+        };
     }
 
     public async Task<uint?> MoveAsync(string imapFullName, uint uid, string destinationFullName, CancellationToken ct)
