@@ -94,6 +94,31 @@ public sealed class ImapAttachmentTests
             () => client.FetchAttachmentListAsync("INBOX", Message("id@x"), default));
     }
 
+    [Fact]
+    public async Task FindUid_TrustsTheStoredUidOnlyForTheSameMessage()
+    {
+        using (var server = new ScriptedImapServer("id@x"))
+        using (var client = await server.ConnectAsync())
+            Assert.Equal(7u, await client.FindUidAsync("INBOX", Message("id@x"), default));
+
+        using (var server = new ScriptedImapServer("other@x"))
+        using (var client = await server.ConnectAsync())
+        {
+            Assert.Equal(9u, await client.FindUidAsync("INBOX", Message("moved@x"), default));
+            Assert.Null(await client.FindUidAsync("INBOX", Message("gone@x"), default));
+        }
+    }
+
+    [Fact]
+    public async Task Move_WorksAfterALookup_AndReturnsTheNewUid()
+    {
+        using var server = new ScriptedImapServer("id@x");
+        using var client = await server.ConnectAsync();
+        await client.FindUidAsync("INBOX", Message("id@x"), default); // opens the folder read-only
+
+        Assert.Equal(42u, await client.MoveAsync("INBOX", 7, "Archive", default));
+    }
+
     private static MailMessage Message(string messageId) => new()
     {
         Id = Guid.NewGuid(), AccountId = Guid.NewGuid(), FolderId = Guid.NewGuid(), Uid = 7, MessageId = messageId,
@@ -132,21 +157,32 @@ public sealed class ImapAttachmentTests
             using var tcp = await _listener.AcceptTcpClientAsync();
             using var reader = new StreamReader(tcp.GetStream(), Encoding.ASCII);
             using var writer = new StreamWriter(tcp.GetStream(), new ASCIIEncoding()) { AutoFlush = true, NewLine = "\r\n" };
-            await writer.WriteLineAsync("* OK [CAPABILITY IMAP4rev1] ready");
+            await writer.WriteLineAsync("* OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS] ready");
 
             while (await reader.ReadLineAsync() is { } line)
             {
                 var tag = line.Split(' ')[0];
                 var command = line[(tag.Length + 1)..];
                 if (command.StartsWith("CAPABILITY"))
-                    await writer.WriteLineAsync("* CAPABILITY IMAP4rev1");
+                    await writer.WriteLineAsync("* CAPABILITY IMAP4rev1 MOVE UIDPLUS");
                 else if (command.StartsWith("LIST"))
-                    await writer.WriteLineAsync(command.Contains("INBOX") ? "* LIST () \"/\" INBOX" : "* LIST (\\Noselect) \"/\" \"\"");
+                    await writer.WriteLineAsync(command.Contains("INBOX") ? "* LIST () \"/\" INBOX" : command.Contains("Archive") ? "* LIST () \"/\" Archive" : "* LIST (\\Noselect) \"/\" \"\"");
                 else if (command.StartsWith("EXAMINE") || command.StartsWith("SELECT"))
                     await writer.WriteLineAsync("* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* FLAGS (\\Seen)");
                 else if (command.Contains("BODYSTRUCTURE"))
                     await writer.WriteLineAsync(
                         $"* 1 FETCH (UID 7 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\") BODYSTRUCTURE ({Structure} \"mixed\" (\"boundary\" \"m\") NIL NIL NIL))");
+                else if (command.StartsWith("UID SEARCH"))
+                    await writer.WriteLineAsync(command.Contains("moved@x") ? "* SEARCH 8 9" : "* SEARCH");
+                else if (command.StartsWith("UID FETCH 8")) // 8 only contains the id searched for
+                    await writer.WriteLineAsync(
+                        "* 2 FETCH (UID 8 RFC822.SIZE 1 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<re-moved@x>\"))\r\n" +
+                        "* 3 FETCH (UID 9 RFC822.SIZE 1 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<moved@x>\"))");
+                else if (command.StartsWith("UID FETCH 7") && command.Contains("ENVELOPE"))
+                    await writer.WriteLineAsync(
+                        $"* 1 FETCH (UID 7 RFC822.SIZE 1 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\"))");
+                else if (command.StartsWith("UID MOVE 7"))
+                    await writer.WriteLineAsync("* OK [COPYUID 1 7 42] moved\r\n* 1 EXPUNGE");
                 else if (command.Contains("BODY.PEEK[]"))
                     await writer.WriteLineAsync($"* 1 FETCH (UID 7 BODY[] {{{FullMessage.Length}}}\r\n{FullMessage})");
                 else if (command.Contains("BODY.PEEK[2"))
@@ -154,7 +190,8 @@ public sealed class ImapAttachmentTests
                 else if (command.Contains("BODY.PEEK[1.2"))
                     await WritePartAsync(writer, command, "image/png", Logo);
 
-                await writer.WriteLineAsync(command.StartsWith("EXAMINE") ? $"{tag} OK [READ-ONLY] done" : $"{tag} OK done");
+                await writer.WriteLineAsync(command.StartsWith("EXAMINE") ? $"{tag} OK [READ-ONLY] done"
+                    : command.StartsWith("SELECT") ? $"{tag} OK [READ-WRITE] done" : $"{tag} OK done");
             }
         }
 

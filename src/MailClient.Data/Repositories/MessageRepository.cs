@@ -44,7 +44,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM messages WHERE folder_id = $folderId AND uid = $uid;";
+        command.CommandText = "SELECT * FROM messages WHERE COALESCE(server_folder_id, folder_id) = $folderId AND uid = $uid;";
         command.Parameters.AddWithValue("$folderId", folderId.ToString());
         command.Parameters.AddWithValue("$uid", uid);
 
@@ -57,7 +57,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT MIN(uid) FROM messages WHERE folder_id = $folderId;";
+        command.CommandText = "SELECT MIN(uid) FROM messages WHERE COALESCE(server_folder_id, folder_id) = $folderId;";
         command.Parameters.AddWithValue("$folderId", folderId.ToString());
         var result = await command.ExecuteScalarAsync(ct);
         return result is null or DBNull ? null : (uint)Convert.ToInt64(result);
@@ -244,8 +244,6 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
                 $isBodyDownloaded, $bodyTextPath, $bodyHtmlPath)
             ON CONFLICT(id) DO UPDATE SET
                 account_id = excluded.account_id,
-                folder_id = excluded.folder_id,
-                uid = excluded.uid,
                 message_id = excluded.message_id,
                 in_reply_to = excluded.in_reply_to,
                 references_header = excluded.references_header,
@@ -290,6 +288,41 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         command.Parameters.AddWithValue("$bodyTextPath", (object?)message.BodyTextPath ?? DBNull.Value);
         command.Parameters.AddWithValue("$bodyHtmlPath", (object?)message.BodyHtmlPath ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task MoveAsync(Guid id, Guid folderId, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE messages
+            SET server_folder_id = NULLIF(COALESCE(server_folder_id, folder_id), $folderId), folder_id = $folderId
+            WHERE id = $id;
+            """;
+        command.Parameters.AddWithValue("$folderId", folderId.ToString());
+        command.Parameters.AddWithValue("$id", id.ToString());
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task SetServerLocationAsync(Guid id, Guid serverFolderId, uint uid, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var transaction = connection.BeginTransaction();
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            DELETE FROM messages
+            WHERE COALESCE(server_folder_id, folder_id) = $serverFolderId AND uid = $uid AND id <> $id
+              AND EXISTS (SELECT 1 FROM messages WHERE id = $id);
+            UPDATE messages SET server_folder_id = NULLIF($serverFolderId, folder_id), uid = $uid WHERE id = $id;
+            """;
+        command.Parameters.AddWithValue("$serverFolderId", serverFolderId.ToString());
+        command.Parameters.AddWithValue("$uid", uid);
+        command.Parameters.AddWithValue("$id", id.ToString());
+        await command.ExecuteNonQueryAsync(ct);
+        transaction.Commit();
     }
 
     public async Task DeleteAsync(Guid id, CancellationToken ct)
@@ -350,6 +383,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
             Id = Guid.Parse(reader.GetString(reader.GetOrdinal("id"))),
             AccountId = Guid.Parse(reader.GetString(reader.GetOrdinal("account_id"))),
             FolderId = Guid.Parse(reader.GetString(reader.GetOrdinal("folder_id"))),
+            PendingServerFolderId = GetNullableString("server_folder_id") is { } serverFolderId ? Guid.Parse(serverFolderId) : null,
             Uid = (uint)reader.GetInt64(reader.GetOrdinal("uid")),
             MessageId = GetNullableString("message_id"),
             InReplyTo = GetNullableString("in_reply_to"),

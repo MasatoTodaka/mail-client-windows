@@ -24,6 +24,8 @@ internal sealed class FakeMessageStore : IMessageStore
     public Task<int> FixMojibakeSubjectsAsync(CancellationToken ct) => throw new NotImplementedException();
     public Task<IReadOnlyList<MailMessage>> GetDownloadedBodyMessagesAsync(CancellationToken ct) => throw new NotImplementedException();
     public Task SaveAsync(MailMessage message, CancellationToken ct) => throw new NotImplementedException();
+    public Task MoveAsync(Guid id, Guid folderId, CancellationToken ct) => throw new NotImplementedException();
+    public Task SetServerLocationAsync(Guid id, Guid serverFolderId, uint uid, CancellationToken ct) => throw new NotImplementedException();
     public Task UpdateDateAsync(Guid messageId, DateTimeOffset date, CancellationToken ct) => throw new NotImplementedException();
     public Task DeleteAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
     public Task SetReadAsync(Guid id, bool isRead, CancellationToken ct) => throw new NotImplementedException();

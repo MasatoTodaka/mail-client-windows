@@ -1,4 +1,3 @@
-using System.Text.Json;
 using MailClient.Core;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
@@ -26,8 +25,7 @@ public sealed class MessageActionService(
             message.AccountId,
             newFlagged ? OutboxActionType.MarkFlagged : OutboxActionType.MarkUnflagged,
             message.Id,
-            targetFolderId: null,
-            new OutboxMessageRef(message.FolderId, message.Uid));
+            targetFolderId: null);
 
         await mailSyncService.RefreshFlaggedFolderCountAsync(message.AccountId, ct);
     }
@@ -46,8 +44,7 @@ public sealed class MessageActionService(
             message.AccountId,
             isRead ? OutboxActionType.MarkRead : OutboxActionType.MarkUnread,
             message.Id,
-            targetFolderId: null,
-            new OutboxMessageRef(message.FolderId, message.Uid));
+            targetFolderId: null);
     }
 
     public async Task<string?> MoveToSpecialFolderAsync(MailMessage message, MailFolderSpecialUse targetUse, CancellationToken ct)
@@ -67,16 +64,13 @@ public sealed class MessageActionService(
         if (target.ImapFullName is null)
             return "このフォルダには移動できません。";
 
-        var sourceRef = new OutboxMessageRef(message.FolderId, message.Uid);
-
-        var moved = WithFolder(message, target.Id);
-        await messageStore.SaveAsync(moved, ct);
+        await messageStore.MoveAsync(message.Id, target.Id, ct);
 
         var unread = message.IsRead ? 0 : 1;
         await mailSyncService.AdjustFolderCountsAsync(message.FolderId, -unread, -1, ct);
         await mailSyncService.AdjustFolderCountsAsync(target.Id, unread, 1, ct);
 
-        await EnqueueOutboxActionAsync(message.AccountId, OutboxActionType.Move, message.Id, target.Id, sourceRef);
+        await EnqueueOutboxActionAsync(message.AccountId, OutboxActionType.Move, message.Id, target.Id);
 
         if (message.IsFlagged)
             await mailSyncService.RefreshFlaggedFolderCountAsync(message.AccountId, ct);
@@ -85,7 +79,7 @@ public sealed class MessageActionService(
     }
 
     private async Task EnqueueOutboxActionAsync(
-        Guid accountId, OutboxActionType type, Guid? messageId, Guid? targetFolderId, OutboxMessageRef reference)
+        Guid accountId, OutboxActionType type, Guid? messageId, Guid? targetFolderId)
     {
         var action = new OutboxAction
         {
@@ -94,7 +88,6 @@ public sealed class MessageActionService(
             Type = type,
             MessageId = messageId,
             TargetFolderId = targetFolderId,
-            PayloadJson = JsonSerializer.Serialize(reference),
             CreatedAt = DateTimeOffset.UtcNow,
         };
         await outboxStore.EnqueueAsync(action, CancellationToken.None);
@@ -108,32 +101,5 @@ public sealed class MessageActionService(
         MailFolderSpecialUse.Trash => "ゴミ箱",
         MailFolderSpecialUse.Archive => "アーカイブ",
         _ => use.ToString(),
-    };
-
-    private static MailMessage WithFolder(MailMessage message, Guid folderId) => new()
-    {
-        Id = message.Id,
-        AccountId = message.AccountId,
-        FolderId = folderId,
-        Uid = message.Uid,
-        MessageId = message.MessageId,
-        InReplyTo = message.InReplyTo,
-        References = message.References,
-        Subject = message.Subject,
-        FromDisplay = message.FromDisplay,
-        FromAddress = message.FromAddress,
-        ToRecipients = message.ToRecipients,
-        CcRecipients = message.CcRecipients,
-        Date = message.Date,
-        Snippet = message.Snippet,
-        IsRead = message.IsRead,
-        IsFlagged = message.IsFlagged,
-        IsAnswered = message.IsAnswered,
-        IsDraft = message.IsDraft,
-        HasAttachments = message.HasAttachments,
-        Size = message.Size,
-        IsBodyDownloaded = message.IsBodyDownloaded,
-        BodyTextPath = message.BodyTextPath,
-        BodyHtmlPath = message.BodyHtmlPath,
     };
 }

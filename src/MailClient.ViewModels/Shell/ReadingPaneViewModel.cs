@@ -324,10 +324,13 @@ public sealed partial class ReadingPaneViewModel(
         return (text, html);
     }
 
-    // Connects and returns the IMAP name of the message's folder.
+    // Connects and returns the IMAP name of the folder the message is in on the server, having
+    // made sure that message.Uid is its UID there.
     private async Task<string> ConnectForAsync(IImapAccountClient client, MailMessage message)
     {
-        var folder = await folderStore.GetByIdAsync(message.FolderId, CancellationToken.None)
+        // The open instance may have been loaded before a move, so go by the stored location.
+        var stored = await messageStore.GetByIdAsync(message.Id, CancellationToken.None) ?? message;
+        var folder = await folderStore.GetByIdAsync(stored.ServerFolderId, CancellationToken.None)
             ?? throw new InvalidOperationException("フォルダが見つかりません。");
         if (folder.ImapFullName is null)
             throw new InvalidOperationException("このフォルダはローカル専用のためサーバーから取得できません。");
@@ -338,6 +341,10 @@ public sealed partial class ReadingPaneViewModel(
             ?? throw new ImapAuthenticationException("保存されたパスワードが見つかりません。アカウントを再作成してください。");
 
         await client.ConnectAsync(account, password, CancellationToken.None);
+        message.Uid = await client.FindUidAsync(folder.ImapFullName, stored, CancellationToken.None)
+            ?? throw new InvalidOperationException("サーバー上にメールが見つかりません。フォルダを更新してください。");
+        if (message.Uid != stored.Uid)
+            await messageStore.SetServerLocationAsync(message.Id, stored.ServerFolderId, message.Uid, CancellationToken.None);
         return folder.ImapFullName;
     }
 

@@ -95,11 +95,21 @@ public sealed class MailSyncService(
             await client.ConnectAsync(account, password, ct);
             var (uidValidity, uidNext) = await client.SelectFolderAsync(folder.ImapFullName, ct);
             var headers = await client.FetchHeadersAsync(folder.ImapFullName, fromUid, toUid, maxCount: RecentHeaderCount, ct);
-            await client.DisconnectAsync();
 
             foreach (var header in headers)
             {
                 var existing = await messageStore.GetByUidAsync(folder.Id, header.Uid, ct);
+                if (existing is not null && existing.MessageId != header.MessageId)
+                {
+                    // Our UID for that message is outdated (earlier versions kept the old one
+                    // after a move). Without this, the new one would inherit its body.
+                    if (await client.FindUidAsync(folder.ImapFullName, existing, ct) is { } actualUid)
+                        await messageStore.SetServerLocationAsync(existing.Id, folder.Id, actualUid, ct);
+                    else
+                        await messageStore.DeleteAsync(existing.Id, ct);
+                    existing = null;
+                }
+
                 var toSave = Reconcile(header, folder.Id, existing);
                 await messageStore.SaveAsync(toSave, ct);
 
@@ -108,6 +118,8 @@ public sealed class MailSyncService(
                 if (existing is null && depth == SyncDepth.RecentOnly)
                     MessageArrived?.Invoke(this, new MessageArrivedEventArgs(toSave));
             }
+
+            await client.DisconnectAsync();
 
             // New mail can shift what counts as "今日" even without a flag/read change, so
             // refresh that badge here rather than only on account reconnect.
@@ -203,7 +215,7 @@ public sealed class MailSyncService(
 
         var folders = await folderStore.GetByAccountAsync(accountId, ct);
         var messagesByFolder = (await messageStore.GetByAccountAsync(accountId, ct))
-            .GroupBy(m => m.FolderId)
+            .GroupBy(m => m.ServerFolderId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
         try
@@ -356,12 +368,14 @@ public sealed class MailSyncService(
     }
 
     // Keeps the message's local identity and any already-downloaded body across re-syncs of
-    // the same (folder, uid) — re-fetching headers must not clobber M5's downloaded body state.
+    // the same (folder, uid), and the folder it's shown in if the user has moved it but the server
+    // hasn't yet — re-fetching headers must not clobber M5's downloaded body state.
     private static MailMessage Reconcile(MailMessage header, Guid folderId, MailMessage? existing) => new()
     {
         Id = existing?.Id ?? header.Id,
         AccountId = header.AccountId,
-        FolderId = folderId,
+        FolderId = existing?.FolderId ?? folderId,
+        PendingServerFolderId = existing?.PendingServerFolderId,
         Uid = header.Uid,
         MessageId = header.MessageId,
         InReplyTo = header.InReplyTo,

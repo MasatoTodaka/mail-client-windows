@@ -106,43 +106,66 @@ public sealed class OutboxProcessor(
 
     private async Task ApplyFlagChangeAsync(IImapAccountClient client, OutboxAction action, CancellationToken ct)
     {
-        var (folderFullName, uid) = await ResolveMessageRefAsync(action, ct);
+        if (await LocateAsync(client, action, ct) is not var (message, folderFullName, uid))
+            return;
 
         // SetFlagsAsync takes the full desired (isRead, isFlagged) state, but this action only
-        // knows about ONE of those two dimensions changing — read the current message row for
-        // the other one so we don't clobber it.
-        var message = action.MessageId is { } messageId ? await MessageOrNullAsync(messageId, ct) : null;
-
+        // knows about ONE of those two dimensions changing — take the other one from the current
+        // message row so we don't clobber it.
         var isRead = action.Type switch
         {
             OutboxActionType.MarkRead => true,
             OutboxActionType.MarkUnread => false,
-            _ => message?.IsRead ?? false,
+            _ => message.IsRead,
         };
         var isFlagged = action.Type switch
         {
             OutboxActionType.MarkFlagged => true,
             OutboxActionType.MarkUnflagged => false,
-            _ => message?.IsFlagged ?? false,
+            _ => message.IsFlagged,
         };
 
         await client.SetFlagsAsync(folderFullName, uid, isRead, isFlagged, ct);
     }
 
+    // Brings the server in line with the folder the message is shown in now, which isn't
+    // necessarily this action's target: after several moves in a row the first one to get through
+    // does the whole job, and a failed one that is retried later can't drag the message back.
     private async Task ApplyMoveAsync(IImapAccountClient client, OutboxAction action, CancellationToken ct)
     {
-        var (folderFullName, uid) = await ResolveMessageRefAsync(action, ct);
-        var targetFolder = action.TargetFolderId is { } targetId ? await folderStore.GetByIdAsync(targetId, ct) : null;
-        if (targetFolder?.ImapFullName is null)
-            throw new InvalidOperationException("移動先フォルダが見つかりません。");
+        if (await MessageOrNullAsync(action, ct) is not { } message || message.ServerFolderId == message.FolderId)
+            return;
 
-        await client.MoveAsync(folderFullName, uid, targetFolder.ImapFullName, ct);
+        var target = await ImapNameAsync(message.FolderId, ct);
+        uint? newUid;
+        if (await client.FindUidAsync(await ImapNameAsync(message.ServerFolderId, ct), message, ct) is { } uid)
+        {
+            newUid = await client.MoveAsync(await ImapNameAsync(message.ServerFolderId, ct), uid, target, ct)
+                ?? await client.FindUidAsync(target, message, ct);
+
+            if (newUid is null)
+            {
+                // Moved, but there is no telling which one it is over there. Forget it here; the
+                // next sync of that folder brings it back with its real UID.
+                await messageStore.DeleteAsync(message.Id, ct);
+                return;
+            }
+        }
+        else
+        {
+            // Not there any more. Fine if it already arrived, e.g. because the connection was
+            // lost right after an earlier attempt.
+            newUid = await client.FindUidAsync(target, message, ct)
+                ?? throw new InvalidOperationException("サーバー上に移動するメールが見つかりません。");
+        }
+
+        await messageStore.SetServerLocationAsync(message.Id, message.FolderId, newUid.Value, ct);
     }
 
     private async Task ApplyDeleteAsync(IImapAccountClient client, OutboxAction action, CancellationToken ct)
     {
-        var (folderFullName, uid) = await ResolveMessageRefAsync(action, ct);
-        await client.DeleteAsync(folderFullName, uid, ct);
+        if (await LocateAsync(client, action, ct) is var (_, folderFullName, uid))
+            await client.DeleteAsync(folderFullName, uid, ct);
     }
 
     private async Task ApplySendMessageAsync(IImapAccountClient client, Account account, OutboxAction action, CancellationToken ct)
@@ -179,22 +202,27 @@ public sealed class OutboxProcessor(
         File.Delete(payload.EmlFilePath);
     }
 
-    private async Task<(string FolderFullName, uint Uid)> ResolveMessageRefAsync(OutboxAction action, CancellationToken ct)
+    // Where the action's message is on the server right now. Looked up when the action runs, not
+    // when it was queued: a move queued before it changes both folder and UID. null = the message
+    // is no longer known locally, so there is nothing left to do.
+    private async Task<(MailMessage Message, string FolderFullName, uint Uid)?> LocateAsync(
+        IImapAccountClient client, OutboxAction action, CancellationToken ct)
     {
-        if (action.PayloadJson is null)
-            throw new InvalidOperationException("Outboxアクションに位置情報がありません。");
+        if (await MessageOrNullAsync(action, ct) is not { } message)
+            return null;
 
-        var reference = JsonSerializer.Deserialize<OutboxMessageRef>(action.PayloadJson)
-            ?? throw new InvalidOperationException("Outboxアクションの位置情報を読み取れません。");
-
-        var folder = await folderStore.GetByIdAsync(reference.FolderId, ct);
-        if (folder?.ImapFullName is null)
-            throw new InvalidOperationException("元のフォルダが見つかりません。");
-
-        return (folder.ImapFullName, reference.Uid);
+        var folderFullName = await ImapNameAsync(message.ServerFolderId, ct);
+        var uid = await client.FindUidAsync(folderFullName, message, ct)
+            ?? throw new InvalidOperationException("サーバー上にメールが見つかりません。");
+        if (uid != message.Uid)
+            await messageStore.SetServerLocationAsync(message.Id, message.ServerFolderId, uid, ct);
+        return (message, folderFullName, uid);
     }
 
-    // Only used to read the sibling flag (read/flagged) that a given action doesn't itself carry.
-    private Task<MailMessage?> MessageOrNullAsync(Guid messageId, CancellationToken ct) =>
-        messageStore.GetByIdAsync(messageId, ct);
+    private async Task<string> ImapNameAsync(Guid folderId, CancellationToken ct) =>
+        (await folderStore.GetByIdAsync(folderId, ct))?.ImapFullName
+            ?? throw new InvalidOperationException("フォルダが見つかりません。");
+
+    private async Task<MailMessage?> MessageOrNullAsync(OutboxAction action, CancellationToken ct) =>
+        action.MessageId is { } messageId ? await messageStore.GetByIdAsync(messageId, ct) : null;
 }

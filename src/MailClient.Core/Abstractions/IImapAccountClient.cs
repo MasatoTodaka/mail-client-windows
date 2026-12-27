@@ -25,6 +25,11 @@ public interface IImapAccountClient : IDisposable
     Task<IReadOnlyList<MailMessage>> FetchHeadersAsync(
         string imapFullName, uint fromUid, uint? toUid, int maxCount, CancellationToken ct);
 
+    // The message's UID in this folder: message.Uid if that really is this message, otherwise
+    // wherever its Message-Id is found. null = not in this folder. To be asked before using a
+    // stored UID, which may be out of date and belong to a different message by now.
+    Task<uint?> FindUidAsync(string imapFullName, MailMessage message, CancellationToken ct);
+
     Task<MessageBody> FetchBodyAsync(string imapFullName, uint uid, CancellationToken ct);
 
     // Metadata only (BODYSTRUCTURE), nothing is downloaded.
@@ -41,7 +46,9 @@ public interface IImapAccountClient : IDisposable
         string imapFullName, MailMessage message, IReadOnlyCollection<string> contentIds, CancellationToken ct);
 
     Task SetFlagsAsync(string imapFullName, uint uid, bool isRead, bool isFlagged, CancellationToken ct);
-    Task MoveAsync(string imapFullName, uint uid, string destinationFullName, CancellationToken ct);
+
+    // Returns the UID the message got in the destination, or null if the server doesn't tell.
+    Task<uint?> MoveAsync(string imapFullName, uint uid, string destinationFullName, CancellationToken ct);
     Task DeleteAsync(string imapFullName, uint uid, CancellationToken ct);
     Task AppendAsync(string imapFullName, byte[] mimeMessage, CancellationToken ct);
 }

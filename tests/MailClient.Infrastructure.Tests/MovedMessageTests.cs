@@ -1,0 +1,310 @@
+using System.Reflection;
+using MailClient.Core;
+using MailClient.Core.Abstractions;
+using MailClient.Core.Models;
+using MailClient.Data;
+using MailClient.Data.Repositories;
+using MailClient.Mail.Sync;
+using MailClient.ViewModels.Common;
+using MailClient.ViewModels.Shell;
+using Xunit;
+
+namespace MailClient.Infrastructure.Tests;
+
+// A message gets a new UID when the server moves it, and its old UID can belong to a different
+// message in the new folder. Everything is real here except the IMAP server, which is a small
+// in-memory one that numbers messages per folder the way a real server does.
+public sealed class MovedMessageTests : IAsyncLifetime
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("mailclient-test-").FullName;
+    private readonly FakeServer _server = new();
+    private readonly Account _account = new()
+    {
+        Id = Guid.NewGuid(), DisplayName = "t", EmailAddress = "t@x",
+        ImapHost = "x", ImapPort = 1, ImapSecurity = SecurityMode.None, ImapUsername = "t",
+        SmtpHost = "x", SmtpPort = 1, SmtpSecurity = SecurityMode.None, SmtpUsername = "t",
+    };
+    private MailDbContext _db = null!;
+    private MailFolder _inbox = null!, _archive = null!, _trash = null!;
+    private MessageRepository _messages = null!;
+    private OutboxRepository _outbox = null!;
+    private OutboxProcessor _processor = null!;
+    private MailSyncService _sync = null!;
+    private MessageActionService _actions = null!;
+    private ReadingPaneViewModel _readingPane = null!;
+
+    public async Task InitializeAsync()
+    {
+        _db = new MailDbContext(Path.Combine(_root, "test.db"));
+        await _db.MigrateAsync();
+        var accounts = new AccountRepository(_db);
+        await accounts.SaveAsync(_account, default);
+        var folders = new FolderRepository(_db);
+        _inbox = await AddFolderAsync(folders, "INBOX", MailFolderSpecialUse.Inbox);
+        _archive = await AddFolderAsync(folders, "Archive", MailFolderSpecialUse.Archive);
+        _trash = await AddFolderAsync(folders, "Trash", MailFolderSpecialUse.Trash);
+
+        _server.AccountId = _account.Id;
+        // "target" is INBOX's UID 1, and so is the unrelated "other" in Archive and Trash.
+        _server.Add("INBOX", "target");
+        _server.Add("Archive", "other-archive");
+        _server.Add("Trash", "other-trash");
+
+        _messages = new MessageRepository(_db);
+        _outbox = new OutboxRepository(_db);
+        var passwords = Stub.Of<ICredentialStore>((_, _) => "p");
+        _processor = new OutboxProcessor(
+            accounts, folders, _messages, _outbox, passwords, Stub.Of<ISmtpSender>((_, _) => Task.CompletedTask), _server.CreateClient);
+        _sync = new MailSyncService(accounts, folders, _messages, passwords, new SettingsRepository(_db), _server.CreateClient);
+        _actions = new MessageActionService(_messages, folders, _outbox, _processor, _sync);
+        _readingPane = new ReadingPaneViewModel(
+            _messages, new AttachmentRepository(_db), folders, accounts, passwords, _server.CreateClient,
+            new AppDataPaths(_root), _actions, Stub.Of<ISenderLogoService>((_, _) => null));
+
+        foreach (var folder in new[] { _inbox, _archive, _trash })
+            await _sync.SyncFolderAsync(folder.Id, SyncDepth.RecentOnly, default);
+    }
+
+    public Task DisposeAsync()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        Directory.Delete(_root, recursive: true);
+        return Task.CompletedTask;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ActionsAfterAMove_ReachTheMovedMessage(bool serverReportsNewUid)
+    {
+        _server.ReportsNewUid = serverReportsNewUid;
+
+        await MoveAsync("target", _archive);
+        await SettleAsync();
+        await _actions.ToggleFlagAsync(await LocalAsync("target"), default);
+        await SettleAsync();
+        Assert.True(_server.Find("Archive", "target").Flagged);
+
+        await MoveAsync("target", _trash);
+        await SettleAsync();
+        Assert.Equal(["other-archive"], _server.Ids("Archive"));
+        Assert.Equal(["other-trash", "target"], _server.Ids("Trash"));
+        Assert.False(_server.Find("Archive", "other-archive").Flagged);
+    }
+
+    [Fact]
+    public async Task ActionsQueuedOffline_ReachTheMovedMessage()
+    {
+        _server.Online = false;
+        await MoveAsync("target", _archive);
+        await _actions.ToggleFlagAsync(await LocalAsync("target"), default);
+        await MoveAsync("target", _trash);
+        await SettleAsync();
+        Assert.Equal(["target"], _server.Ids("INBOX"));
+
+        _server.Online = true;
+        await SettleAsync();
+        Assert.Empty(_server.Ids("INBOX"));
+        Assert.Equal(["other-archive"], _server.Ids("Archive"));
+        Assert.True(_server.Find("Trash", "target").Flagged);
+        Assert.False(_server.Find("Trash", "other-trash").Flagged);
+    }
+
+    [Fact]
+    public async Task Syncing_NeitherDuplicatesNorMovesBackAMovedMessage()
+    {
+        var arrived = new List<string?>();
+        _sync.MessageArrived += (_, e) => arrived.Add(e.Message.MessageId);
+
+        _server.Online = false;
+        await MoveAsync("target", _archive);
+        await SettleAsync();
+        _server.Online = true;
+        await _sync.SyncFolderAsync(_inbox.Id, SyncDepth.RecentOnly, default); // still there for the server
+        Assert.Equal(_archive.Id, (await LocalAsync("target")).FolderId);
+
+        await SettleAsync();
+        await _sync.SyncFolderAsync(_archive.Id, SyncDepth.RecentOnly, default);
+        Assert.Equal(_archive.Id, (await LocalAsync("target")).FolderId); // LocalAsync requires exactly one
+        Assert.Equal(_archive.Id, (await LocalAsync("other-archive")).FolderId);
+        Assert.Empty(arrived);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OpeningAMovedMessage_ShowsItsOwnBody(bool moveReachedTheServer)
+    {
+        _server.Online = moveReachedTheServer;
+        await MoveAsync("target", _archive);
+        await SettleAsync();
+        _server.Online = true;
+
+        await _readingPane.LoadAsync(await LocalAsync("target"));
+
+        Assert.Null(_readingPane.ErrorMessage);
+        Assert.Equal("body of target", _readingPane.PlainTextBody);
+    }
+
+    // Databases written by earlier versions contain moved messages with their old UID.
+    [Fact]
+    public async Task AWrongUidFromAnEarlierVersion_IsCorrectedBeforeActing()
+    {
+        _server.Move("INBOX", "target", "Archive");
+        await ExecuteAsync($"DELETE FROM messages WHERE message_id = 'other-archive'; UPDATE messages SET folder_id = '{_archive.Id}' WHERE message_id = 'target'");
+
+        await _actions.ToggleFlagAsync(await LocalAsync("target"), default);
+        await SettleAsync();
+
+        Assert.False(_server.Find("Archive", "other-archive").Flagged);
+        Assert.True(_server.Find("Archive", "target").Flagged);
+    }
+
+    [Fact]
+    public async Task AWrongUidFromAnEarlierVersion_IsCorrectedBySyncing()
+    {
+        _server.Move("INBOX", "target", "Archive");
+        await ExecuteAsync($"DELETE FROM messages WHERE message_id = 'other-archive'; UPDATE messages SET folder_id = '{_archive.Id}' WHERE message_id = 'target'");
+        var before = await LocalAsync("target");
+
+        await _sync.SyncFolderAsync(_archive.Id, SyncDepth.RecentOnly, default);
+
+        var after = await LocalAsync("target");
+        Assert.Equal((before.Id, 2u), (after.Id, after.Uid));
+        Assert.NotEqual(before.Id, (await LocalAsync("other-archive")).Id); // must not inherit its body
+    }
+
+    // The reading pane saves the instance it opened, which may predate the move.
+    [Fact]
+    public async Task SavingAnOutdatedInstance_DoesNotUndoTheMove()
+    {
+        var outdated = await LocalAsync("target");
+        await MoveAsync("target", _archive);
+        await SettleAsync();
+        var moved = await LocalAsync("target");
+
+        outdated.Snippet = "preview";
+        await _messages.SaveAsync(outdated, default);
+
+        var saved = await LocalAsync("target");
+        Assert.Equal((moved.FolderId, moved.Uid, "preview"), (saved.FolderId, saved.Uid, saved.Snippet));
+    }
+
+    private async Task MoveAsync(string messageId, MailFolder target) =>
+        Assert.Null(await _actions.MoveToFolderAsync(await LocalAsync(messageId), target, default));
+
+    // Waits for the run each action starts by itself, then does one more.
+    private Task SettleAsync() => _processor.ProcessAsync(_account.Id, default);
+
+    private async Task<MailMessage> LocalAsync(string messageId) =>
+        Assert.Single(await _messages.GetByAccountAsync(_account.Id, default), m => m.MessageId == messageId);
+
+    private async Task ExecuteAsync(string sql)
+    {
+        await using var connection = _db.CreateConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<MailFolder> AddFolderAsync(FolderRepository folders, string name, MailFolderSpecialUse use)
+    {
+        var folder = new MailFolder { Id = Guid.NewGuid(), AccountId = _account.Id, ImapFullName = name, DisplayName = name, SpecialUse = use };
+        await folders.SaveAsync(folder, default);
+        return folder;
+    }
+
+    private sealed class FakeServer
+    {
+        public sealed record Entry(uint Uid, string MessageId)
+        {
+            public bool Seen { get; set; }
+            public bool Flagged { get; set; }
+        }
+
+        private readonly Dictionary<string, List<Entry>> _folders = [];
+        private readonly Dictionary<string, uint> _nextUid = [];
+
+        public Guid AccountId { get; set; }
+        public bool Online { get; set; } = true;
+        public bool ReportsNewUid { get; set; } = true; // i.e. supports UIDPLUS
+
+        public uint Add(string folder, string messageId, bool seen = false, bool flagged = false)
+        {
+            var uid = _nextUid[folder] = _nextUid.GetValueOrDefault(folder) + 1;
+            if (!_folders.TryGetValue(folder, out var entries))
+                _folders[folder] = entries = [];
+            entries.Add(new Entry(uid, messageId) { Seen = seen, Flagged = flagged });
+            return uid;
+        }
+
+        public Entry Find(string folder, string messageId) => _folders[folder].Single(e => e.MessageId == messageId);
+        public IEnumerable<string> Ids(string folder) => _folders[folder].Select(e => e.MessageId).Order();
+
+        public uint Move(string from, string messageId, string to)
+        {
+            var entry = Find(from, messageId);
+            _folders[from].Remove(entry);
+            return Add(to, messageId, entry.Seen, entry.Flagged);
+        }
+
+        public IImapAccountClient CreateClient() => Stub.Of<IImapAccountClient>((method, args) =>
+        {
+            Entry? ByUid(uint uid) => _folders[(string)args[0]!].SingleOrDefault(e => e.Uid == uid);
+            switch (method.Name)
+            {
+                case "ConnectAsync":
+                    return Online ? Task.CompletedTask : Task.FromException(new IOException("offline"));
+                case "SelectFolderAsync":
+                    return Task.FromResult((1u, _nextUid[(string)args[0]!] + 1));
+                case "FetchHeadersAsync":
+                    return Task.FromResult<IReadOnlyList<MailMessage>>(
+                        _folders[(string)args[0]!].OrderByDescending(e => e.Uid).Select(ToHeader).ToList());
+                case "FetchBodyAsync":
+                    return ByUid((uint)args[1]!) is { } opened
+                        ? Task.FromResult(new MessageBody($"body of {opened.MessageId}", null, new Dictionary<string, byte[]>()))
+                        : Task.FromException<MessageBody>(new InvalidOperationException("no such message"));
+                case "FetchAttachmentListAsync":
+                    return Task.FromResult<IReadOnlyList<MailAttachment>>([]);
+                case "FindUidAsync":
+                    var wanted = (MailMessage)args[1]!;
+                    return Task.FromResult(
+                        (ByUid(wanted.Uid) is { } same && same.MessageId == wanted.MessageId ? same
+                            : _folders[(string)args[0]!].LastOrDefault(e => e.MessageId == wanted.MessageId))?.Uid);
+                case "SetFlagsAsync":
+                    if (ByUid((uint)args[1]!) is { } changed)
+                        (changed.Seen, changed.Flagged) = ((bool)args[2]!, (bool)args[3]!);
+                    return Task.CompletedTask;
+                case "MoveAsync":
+                    // Like a real server, silently does nothing for a UID that doesn't exist.
+                    uint? newUid = ByUid((uint)args[1]!) is { } moved
+                        ? Move((string)args[0]!, moved.MessageId, (string)args[2]!) : null;
+                    return method.ReturnType == typeof(Task) ? Task.CompletedTask : Task.FromResult(ReportsNewUid ? newUid : null);
+                default:
+                    return method.ReturnType == typeof(Task) ? Task.CompletedTask : null;
+            }
+        });
+
+        private MailMessage ToHeader(Entry entry) => new()
+        {
+            Id = Guid.NewGuid(), AccountId = AccountId, FolderId = Guid.Empty, Uid = entry.Uid, MessageId = entry.MessageId,
+            Subject = entry.MessageId, FromDisplay = "", FromAddress = "", ToRecipients = "", Date = DateTimeOffset.UtcNow,
+            IsRead = entry.Seen, IsFlagged = entry.Flagged,
+        };
+    }
+
+    public class Stub : DispatchProxy
+    {
+        private Func<MethodInfo, object?[], object?> _handler = null!;
+
+        public static T Of<T>(Func<MethodInfo, object?[], object?> handler) where T : class
+        {
+            var proxy = Create<T, Stub>();
+            ((Stub)(object)proxy)._handler = handler;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => _handler(method!, args ?? []);
+    }
+}

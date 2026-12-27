@@ -1,4 +1,3 @@
-using System.Text.Json;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
 
@@ -47,10 +46,7 @@ public sealed class MailRuleEngine(
     // a user-initiated one does.
     private async Task MoveAsync(MailMessage message, Guid targetFolderId, CancellationToken ct)
     {
-        var sourceRef = new OutboxMessageRef(message.FolderId, message.Uid);
-
-        var moved = WithFolder(message, targetFolderId);
-        await messageStore.SaveAsync(moved, ct);
+        await messageStore.MoveAsync(message.Id, targetFolderId, ct);
 
         var unread = message.IsRead ? 0 : 1;
         await syncService.AdjustFolderCountsAsync(message.FolderId, -unread, -1, ct);
@@ -63,7 +59,6 @@ public sealed class MailRuleEngine(
             Type = OutboxActionType.Move,
             MessageId = message.Id,
             TargetFolderId = targetFolderId,
-            PayloadJson = JsonSerializer.Serialize(sourceRef),
             CreatedAt = DateTimeOffset.UtcNow,
         };
         await outboxStore.EnqueueAsync(action, ct);
@@ -89,31 +84,4 @@ public sealed class MailRuleEngine(
 
         return true;
     }
-
-    private static MailMessage WithFolder(MailMessage message, Guid folderId) => new()
-    {
-        Id = message.Id,
-        AccountId = message.AccountId,
-        FolderId = folderId,
-        Uid = message.Uid,
-        MessageId = message.MessageId,
-        InReplyTo = message.InReplyTo,
-        References = message.References,
-        Subject = message.Subject,
-        FromDisplay = message.FromDisplay,
-        FromAddress = message.FromAddress,
-        ToRecipients = message.ToRecipients,
-        CcRecipients = message.CcRecipients,
-        Date = message.Date,
-        Snippet = message.Snippet,
-        IsRead = message.IsRead,
-        IsFlagged = message.IsFlagged,
-        IsAnswered = message.IsAnswered,
-        IsDraft = message.IsDraft,
-        HasAttachments = message.HasAttachments,
-        Size = message.Size,
-        IsBodyDownloaded = message.IsBodyDownloaded,
-        BodyTextPath = message.BodyTextPath,
-        BodyHtmlPath = message.BodyHtmlPath,
-    };
 }
