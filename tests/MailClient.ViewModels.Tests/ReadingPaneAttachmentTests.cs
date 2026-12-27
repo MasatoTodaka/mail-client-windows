@@ -212,6 +212,39 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
     }
 
     [Fact]
+    public async Task QuotableBody_WaitsForTheBody_AndPrefersTheHtml()
+    {
+        _message.IsBodyDownloaded = false;
+        _body = new();
+        var load = _viewModel.LoadAsync(_message);
+
+        var quote = _viewModel.GetQuotableBodyAsync();
+        Assert.False(quote.IsCompleted);
+        _body.SetResult(new MessageBody("HTMLで表示してください", "<p>a</p><p>b</p>", new Dictionary<string, byte[]>()));
+        await load;
+
+        Assert.Equal("a\n\nb", await quote);
+    }
+
+    [Fact]
+    public async Task QuotableBody_FallsBackToTheText()
+    {
+        _stored = [];
+        UseHtml("<img src='https://example.test/p.gif'>");
+        await _viewModel.LoadAsync(_message);
+        Assert.Equal("body", await _viewModel.GetQuotableBodyAsync());
+    }
+
+    [Fact]
+    public async Task QuotableBody_ReportsABodyThatCouldNotBeLoaded()
+    {
+        _message.IsBodyDownloaded = false;
+        _connectError = new ImapConnectionException("offline", new IOException());
+        await _viewModel.LoadAsync(_message);
+        await Assert.ThrowsAsync<ImapConnectionException>(_viewModel.GetQuotableBodyAsync);
+    }
+
+    [Fact]
     public async Task EmbeddedImages_Offline_ShowTheBodyWithAnError_AndAreRetried()
     {
         _stored = [];

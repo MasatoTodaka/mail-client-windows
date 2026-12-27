@@ -61,6 +61,14 @@ public sealed class ComposeAttachmentTests : IDisposable
     }
 
     [Fact]
+    public async Task LinesEditedInTheTextBox_AreSentAsLines()
+    {
+        _viewModel.Body = "一行目\r二行目\r\n三行目\n四行目";
+        var text = Assert.IsType<TextPart>((await SendAsync()).Body).Text;
+        Assert.Equal("一行目\r\n二行目\r\n三行目\r\n四行目", text.TrimEnd());
+    }
+
+    [Fact]
     public void Files_OverTheLimit_AreRefused_AndDuplicatesIgnored()
     {
         var big = Write("big.bin", new byte[ComposeViewModel.MaxAttachmentBytes]);
