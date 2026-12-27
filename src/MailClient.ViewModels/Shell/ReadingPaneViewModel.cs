@@ -8,6 +8,7 @@ using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
 using MailClient.Core.Text;
 using MailClient.ViewModels.Common;
+using MailClient.ViewModels.Search;
 
 namespace MailClient.ViewModels.Shell;
 
@@ -25,7 +26,8 @@ public sealed partial class ReadingPaneViewModel(
     Func<IImapAccountClient> imapClientFactory,
     AppDataPaths appDataPaths,
     MessageActionService messageActions,
-    ISenderLogoService senderLogoService) : ViewModelBase
+    ISenderLogoService senderLogoService,
+    BodyIndexer bodyIndexer) : ViewModelBase
 {
     // Embedded pictures are given URLs on this made-up host (.invalid never resolves), which the
     // view answers from GetInlineImagePathAsync. Inlining them as data: URLs instead would run
@@ -318,6 +320,7 @@ public sealed partial class ReadingPaneViewModel(
         message.BodyTextPath = textPath;
         message.BodyHtmlPath = htmlPath;
         await messageStore.SaveAsync(message, CancellationToken.None);
+        await bodyIndexer.IndexAsync(message.Id, text, html);
         if (attachments is not null)
             await SaveAttachmentListAsync(message, attachments);
 

@@ -55,7 +55,7 @@ public sealed class FtsSearchSpikeTests : IAsyncLifetime
 
         var result = Assert.Single(results);
         Assert.Equal("Quarterly budget review", result.Message.Subject);
-        Assert.Contains("budget", result.Snippet, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Quarterly [budg]et review", result.Snippet);
     }
 
     [Fact]
@@ -75,6 +75,48 @@ public sealed class FtsSearchSpikeTests : IAsyncLifetime
 
         var result = Assert.Single(results);
         Assert.Equal(accountA, result.Message.AccountId);
+    }
+
+    [Theory]
+    [InlineData("会議")]
+    [InlineData("会議資料")]
+    [InlineData("資料を送付")]
+    [InlineData("明")]
+    [InlineData("明日 送付")]
+    [InlineData("明日\u3000送付しま")]
+    [InlineData("100%")]
+    [InlineData("0%")]
+    [InlineData("経理部")]
+    [InlineData("田中太郎")]
+    [InlineData("KEIRI")]
+    public async Task Search_FindsAnyPartOfTheText(string query)
+    {
+        var (accountId, folderId) = (Guid.NewGuid(), Guid.NewGuid());
+        await SeedAccountAndFolderAsync(accountId, folderId);
+        await SeedMessageAsync(accountId, folderId, uid: 1, subject: "明日の会議資料を送付します", from: "keiri@example.com");
+        await SeedMessageAsync(accountId, folderId, uid: 2, subject: "x_y 10", from: "other@example.com");
+        var index = new FtsSearchIndex(_db);
+        var id = (await index.SearchAsync("keiri", null, 10, default)).Single().Message.Id;
+        await index.IndexBodyAsync(id, "経理部の田中太郎です。100%完了しました。", default);
+
+        var result = Assert.Single(await index.SearchAsync(query, accountId: null, limit: 10, CancellationToken.None));
+        Assert.Equal(id, result.Message.Id);
+        Assert.Contains("[", result.Snippet);
+    }
+
+    [Theory]
+    [InlineData("議会")]
+    [InlineData("明日 欠席")]
+    [InlineData("_会")]
+    [InlineData("\"")]
+    [InlineData("\" OR \"")]
+    [InlineData("\\")]
+    public async Task Search_FindsNothingElse(string query)
+    {
+        var (accountId, folderId) = (Guid.NewGuid(), Guid.NewGuid());
+        await SeedAccountAndFolderAsync(accountId, folderId);
+        await SeedMessageAsync(accountId, folderId, uid: 1, subject: "明日の会議資料を送付します", from: "keiri@example.com");
+        Assert.Empty(await new FtsSearchIndex(_db).SearchAsync(query, null, 10, default));
     }
 
     private async Task SeedAccountAndFolderAsync(Guid accountId, Guid folderId)

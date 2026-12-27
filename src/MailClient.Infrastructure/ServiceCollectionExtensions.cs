@@ -61,6 +61,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<MessageListViewModel>();
         services.AddTransient<ReadingPaneViewModel>();
         services.AddTransient<ComposeViewModel>();
+        services.AddSingleton<BodyIndexer>();
         services.AddSingleton<OutgoingViewModel>();
         services.AddTransient<SearchViewModel>();
         services.AddTransient<SettingsViewModel>();

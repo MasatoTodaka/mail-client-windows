@@ -60,7 +60,8 @@ public sealed class MovedMessageTests : IAsyncLifetime
         _actions = new MessageActionService(_messages, _folders, _outbox, _processor, _sync);
         _readingPane = new ReadingPaneViewModel(
             _messages, new AttachmentRepository(_db), _folders, accounts, passwords, _server.CreateClient,
-            new AppDataPaths(_root), _actions, Stub.Of<ISenderLogoService>((_, _) => null));
+            new AppDataPaths(_root), _actions, Stub.Of<ISenderLogoService>((_, _) => null),
+            new MailClient.ViewModels.Search.BodyIndexer(_messages, new MailClient.Data.Search.FtsSearchIndex(_db)));
 
         foreach (var folder in new[] { _inbox, _archive, _trash })
             await _sync.SyncFolderAsync(folder.Id, SyncDepth.RecentOnly, default);

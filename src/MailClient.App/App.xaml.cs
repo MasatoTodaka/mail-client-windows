@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using H.NotifyIcon;
 using MailClient.Core;
 using MailClient.Core.Abstractions;
+using MailClient.ViewModels.Search;
 using MailClient.Core.Text;
 using MailClient.Data;
 using MailClient.Infrastructure;
@@ -69,7 +70,18 @@ public partial class App : Application
 
         // Kicked off only after the window is up: this used to run (and re-read every cached
         // body file) before the window was even created, on every launch.
-        _ = Task.Run(BackfillMojibakeOnceAsync);
+        _ = Task.Run(async () =>
+        {
+            await BackfillMojibakeOnceAsync();
+            try
+            {
+                await Services.GetRequiredService<BodyIndexer>().IndexMissingAsync(CancellationToken.None);
+            }
+            catch
+            {
+                // Goes on where it stopped with the next launch.
+            }
+        });
 
         SetUpTrayIcon();
 
