@@ -20,7 +20,8 @@ public sealed partial class AccountNode(Account account) : ObservableObject
     [ObservableProperty]
     private int _unreadTotal;
 
-    // MailFolder isn't an ObservableObject, so per-folder count changes replace the instance in
-    // Folders rather than mutating it in place; call this after any such replacement.
-    public void RecalculateUnreadTotal() => UnreadTotal = Folders.Sum(f => f.UnreadCount);
+    // Call after any folder's count changes. The virtual folders (フラグ付き/今日, no ImapFullName)
+    // only repeat messages that live in a real one, so counting them too would inflate the total.
+    public void RecalculateUnreadTotal() =>
+        UnreadTotal = Folders.Where(f => f.ImapFullName is not null).Sum(f => f.UnreadCount);
 }

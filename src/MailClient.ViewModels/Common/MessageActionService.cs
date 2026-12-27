@@ -40,13 +40,7 @@ public sealed class MessageActionService(
         message.IsRead = isRead;
         await messageStore.SetReadAsync(message.Id, isRead, ct);
 
-        var folder = await folderStore.GetByIdAsync(message.FolderId, ct);
-        if (folder is not null)
-        {
-            var delta = isRead ? -1 : 1;
-            var newUnread = Math.Max(0, folder.UnreadCount + delta);
-            await folderStore.UpdateCountsAsync(folder.Id, newUnread, folder.TotalCount, ct);
-        }
+        await mailSyncService.AdjustFolderCountsAsync(message.FolderId, isRead ? -1 : 1, 0, ct);
 
         await EnqueueOutboxActionAsync(
             message.AccountId,
@@ -74,16 +68,13 @@ public sealed class MessageActionService(
             return "このフォルダには移動できません。";
 
         var sourceRef = new OutboxMessageRef(message.FolderId, message.Uid);
-        var sourceFolder = await folderStore.GetByIdAsync(message.FolderId, ct);
 
         var moved = WithFolder(message, target.Id);
         await messageStore.SaveAsync(moved, ct);
 
-        if (sourceFolder is not null)
-        {
-            var newUnread = message.IsRead ? sourceFolder.UnreadCount : Math.Max(0, sourceFolder.UnreadCount - 1);
-            await folderStore.UpdateCountsAsync(sourceFolder.Id, newUnread, Math.Max(0, sourceFolder.TotalCount - 1), ct);
-        }
+        var unread = message.IsRead ? 0 : 1;
+        await mailSyncService.AdjustFolderCountsAsync(message.FolderId, -unread, -1, ct);
+        await mailSyncService.AdjustFolderCountsAsync(target.Id, unread, 1, ct);
 
         await EnqueueOutboxActionAsync(message.AccountId, OutboxActionType.Move, message.Id, target.Id, sourceRef);
 

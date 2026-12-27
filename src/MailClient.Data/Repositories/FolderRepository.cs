@@ -109,6 +109,25 @@ public sealed class FolderRepository(MailDbContext db) : IFolderStore
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task<(int Unread, int Total)?> AdjustCountsAsync(Guid folderId, int unreadDelta, int totalDelta, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE folders SET
+                unread_count = MAX(0, unread_count + $unreadDelta),
+                total_count = MAX(0, total_count + $totalDelta)
+            WHERE id = $id
+            RETURNING unread_count, total_count;
+            """;
+        command.Parameters.AddWithValue("$unreadDelta", unreadDelta);
+        command.Parameters.AddWithValue("$totalDelta", totalDelta);
+        command.Parameters.AddWithValue("$id", folderId.ToString());
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? (reader.GetInt32(0), reader.GetInt32(1)) : null;
+    }
+
     private static MailFolder Map(SqliteDataReader reader)
     {
         string? GetNullableString(string column)

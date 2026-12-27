@@ -20,10 +20,21 @@ public sealed partial class SidebarView : UserControl
         Loaded += async (_, _) => await ViewModel.LoadCommand.ExecuteAsync(null);
     }
 
+    // Each account has its own ListView. Only one may hold the selection, or the folder left behind
+    // in the other account would stay highlighted and couldn't be opened again by clicking it.
+    private ListView? _selectedList;
+
     private void OnFolderSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (e.AddedItems.FirstOrDefault() is MailFolder folder)
-            ViewModel.SelectFolderCommand.Execute(folder);
+        if (e.AddedItems.FirstOrDefault() is not MailFolder folder)
+            return;
+
+        var list = (ListView)sender;
+        if (_selectedList is not null && _selectedList != list)
+            _selectedList.SelectedItem = null;
+        _selectedList = list;
+
+        ViewModel.SelectFolderCommand.Execute(folder);
     }
 
     private void OnRetryClick(object sender, RoutedEventArgs e)

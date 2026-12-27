@@ -156,10 +156,10 @@ public partial class App : Application
 
                         using var client = imapClientFactory();
                         await client.ConnectAsync(account, password, CancellationToken.None);
-                        var (text, html) = await client.FetchBodyAsync(folder.ImapFullName, e.Message.Uid, CancellationToken.None);
+                        var body = await client.FetchBodyAsync(folder.ImapFullName, e.Message.Uid, CancellationToken.None);
                         await client.DisconnectAsync();
 
-                        var bodyText = text ?? (html is null ? null : StripHtmlTags(html));
+                        var bodyText = body.Text ?? (body.Html is null ? null : StripHtmlTags(body.Html));
                         code = OtpCodeDetector.TryExtract(e.Message.Subject, bodyText);
                     }
 

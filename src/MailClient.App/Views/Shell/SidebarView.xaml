@@ -123,12 +123,12 @@
                                             <TextBlock Grid.Column="1" Text="{x:Bind DisplayName}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                             <TextBlock
                                                 Grid.Column="2"
-                                                Text="{x:Bind UnreadCount}"
+                                                Text="{x:Bind UnreadCount, Mode=OneWay}"
                                                 FontSize="12"
                                                 FontWeight="SemiBold"
                                                 Foreground="{ThemeResource TextSecondaryBrush}"
                                                 VerticalAlignment="Center"
-                                                Visibility="{x:Bind UnreadCount, Converter={StaticResource IntToVisibilityConverter}}" />
+                                                Visibility="{x:Bind UnreadCount, Mode=OneWay, Converter={StaticResource IntToVisibilityConverter}}" />
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>

@@ -84,29 +84,38 @@ public sealed partial class ReadingPaneViewModel(
                 ? await ReadCachedBodyAsync(message)
                 : await FetchAndCacheBodyAsync(message);
 
-            _rawHtml = htmlBody;
             await EnsureSnippetAsync(message, textBody, htmlBody);
-            if (htmlBody is not null)
+
+            // The user may have opened another message in the meantime, whose body this must
+            // not replace.
+            if (ReferenceEquals(SelectedMessage, message))
             {
-                IsHtml = true;
-                ApplyHtmlRendering();
-            }
-            else
-            {
-                IsHtml = false;
-                PlainTextBody = string.IsNullOrEmpty(textBody) ? "(本文がありません)" : textBody;
+                _rawHtml = htmlBody;
+                if (htmlBody is not null)
+                {
+                    IsHtml = true;
+                    ApplyHtmlRendering();
+                }
+                else
+                {
+                    IsHtml = false;
+                    PlainTextBody = string.IsNullOrEmpty(textBody) ? "(本文がありません)" : textBody;
+                }
             }
 
             await MarkAsReadAsync(message);
         }
         catch (Exception ex)
         {
-            ErrorMessage = $"本文の取得に失敗しました: {ex.Message}";
+            if (ReferenceEquals(SelectedMessage, message))
+                ErrorMessage = $"本文の取得に失敗しました: {ex.Message}";
             return;
         }
         finally
         {
-            IsBusy = false;
+            // Still busy if another message is loading by now.
+            if (SelectedMessage is null || ReferenceEquals(SelectedMessage, message))
+                IsBusy = false;
             MessageStateChanged?.Invoke(this, EventArgs.Empty);
         }
 
@@ -202,6 +211,19 @@ public sealed partial class ReadingPaneViewModel(
         return file is { Exists: true, Length: > 0 } ? file.FullName : null;
     }
 
+    // Moved into place when complete, so a crash can't leave a truncated picture.
+    private async Task SaveInlineImageAsync(Guid messageId, string contentId, byte[] image)
+    {
+        var directory = appDataPaths.InlineImagesDirectory(messageId);
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, InlineImageFileName(contentId));
+        var partialPath = $"{path}.{Guid.NewGuid():N}.part";
+        await File.WriteAllBytesAsync(partialPath, image);
+        File.Move(partialPath, path, overwrite: true);
+    }
+
+    // Normally the pictures were saved along with the body; this is for bodies cached before
+    // that was done, and for references the message turns out not to contain.
     private async Task DownloadInlineImagesAsync(MailMessage message, IEnumerable<string> contentIds)
     {
         try
@@ -216,16 +238,10 @@ public sealed partial class ReadingPaneViewModel(
             var images = await client.FetchInlineImagesAsync(imapFullName, message, missing, CancellationToken.None);
             await client.DisconnectAsync();
 
-            Directory.CreateDirectory(directory);
+            // An empty file records that the message has no such part, so it isn't looked up again
+            // every time.
             foreach (var contentId in missing)
-            {
-                // An empty file records that the message has no such part, so it isn't looked up
-                // again every time. Moved into place so a crash can't leave a truncated picture.
-                var path = Path.Combine(directory, InlineImageFileName(contentId));
-                var partialPath = $"{path}.{Guid.NewGuid():N}.part";
-                await File.WriteAllBytesAsync(partialPath, images.GetValueOrDefault(contentId) ?? []);
-                File.Move(partialPath, path, overwrite: true);
-            }
+                await SaveInlineImageAsync(message.Id, contentId, images.GetValueOrDefault(contentId) ?? []);
         }
         catch (Exception ex)
         {
@@ -249,7 +265,7 @@ public sealed partial class ReadingPaneViewModel(
     {
         using var client = imapClientFactory();
         var imapFullName = await ConnectForAsync(client, message);
-        var (text, html) = await client.FetchBodyAsync(imapFullName, message.Uid, CancellationToken.None);
+        var (text, html, embeddedImages) = await client.FetchBodyAsync(imapFullName, message.Uid, CancellationToken.None);
 
         // Same connection, so opening a message for the first time costs one login, not two. The
         // body must still show if this fails; LoadAttachmentsAsync then retries and reports it.
@@ -279,6 +295,8 @@ public sealed partial class ReadingPaneViewModel(
             htmlPath = Path.Combine(appDataPaths.BodiesDirectory, $"{message.Id}.html");
             await File.WriteAllTextAsync(htmlPath, html);
         }
+        foreach (var (contentId, image) in embeddedImages)
+            await SaveInlineImageAsync(message.Id, contentId, image);
 
         message.IsBodyDownloaded = true;
         message.BodyTextPath = textPath;

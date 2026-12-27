@@ -70,27 +70,11 @@ public sealed partial class SidebarViewModel : ViewModelBase
     {
         foreach (var node in Accounts)
         {
-            var index = node.Folders.ToList().FindIndex(f => f.Id == e.FolderId);
-            if (index < 0)
+            if (node.Folders.FirstOrDefault(f => f.Id == e.FolderId) is not { } folder)
                 continue;
 
-            var folder = node.Folders[index];
-            node.Folders[index] = new MailFolder
-            {
-                Id = folder.Id,
-                AccountId = folder.AccountId,
-                ImapFullName = folder.ImapFullName,
-                DisplayName = folder.DisplayName,
-                SpecialUse = folder.SpecialUse,
-                ParentFolderId = folder.ParentFolderId,
-                UidValidity = folder.UidValidity,
-                UidNext = folder.UidNext,
-                HighestModSeq = folder.HighestModSeq,
-                UnreadCount = e.UnreadCount,
-                TotalCount = e.TotalCount,
-                LastSyncedAt = folder.LastSyncedAt,
-                SortOrder = folder.SortOrder,
-            };
+            folder.UnreadCount = e.UnreadCount;
+            folder.TotalCount = e.TotalCount;
             node.RecalculateUnreadTotal();
             return;
         }

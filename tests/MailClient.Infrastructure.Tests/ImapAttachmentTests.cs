@@ -19,9 +19,17 @@ public sealed class ImapAttachmentTests
     private const string Structure =
         "((\"text\" \"html\" (\"charset\" \"utf-8\") NIL NIL \"7bit\" 20 1 NIL NIL NIL NIL)" +
         "(\"image\" \"png\" (\"name\" \"logo.png\") \"<logo@x>\" NIL \"base64\" 100 NIL (\"inline\" (\"filename\" \"logo.png\")) NIL NIL)" +
+        "(\"application\" \"octet-stream\" (\"name\" \"photo.jpg\") \"<photo@x>\" NIL \"base64\" 100 NIL (\"inline\" (\"filename\" \"photo.jpg\")) NIL NIL)" +
         " \"related\" (\"boundary\" \"r\") NIL NIL NIL)" +
         "(\"application\" \"pdf\" (\"name\" \"inline.pdf\") NIL NIL \"base64\" 24 NIL (\"inline\" (\"filename\" \"inline.pdf\")) NIL NIL)" +
         "(\"application\" \"pdf\" NIL NIL NIL \"base64\" 7800 NIL (\"attachment\" (\"filename*\" \"utf-8''%E8%AB%8B%E6%B1%82%E6%9B%B8.pdf\")) NIL NIL)";
+
+    private static readonly string FullMessage = string.Join("\r\n",
+        "MIME-Version: 1.0", "Content-Type: multipart/related; boundary=r", "",
+        "--r", "Content-Type: text/html", "", "<p>hello</p><img src=\"cid:logo%40x\">",
+        "--r", "Content-Type: image/png", "Content-ID: <logo@x>", "Content-Transfer-Encoding: base64", "", Convert.ToBase64String(Logo),
+        "--r", "Content-Type: application/pdf", "Content-ID: <file@x>", "Content-Transfer-Encoding: base64", "", Convert.ToBase64String(Pdf),
+        "--r--", "");
 
     [Fact]
     public async Task ListsPdfs_IncludingInlineOnes_ButNotEmbeddedImages()
@@ -49,6 +57,19 @@ public sealed class ImapAttachmentTests
         await client.DownloadAttachmentAsync("INBOX", message, attachment, stream, default);
 
         Assert.Equal(Pdf, stream.ToArray());
+    }
+
+    [Fact]
+    public async Task Body_ComesWithTheImagesItsHtmlRefersTo_ButNotOtherParts()
+    {
+        using var server = new ScriptedImapServer("id@x");
+        using var client = await server.ConnectAsync();
+
+        var body = await client.FetchBodyAsync("INBOX", 7, default);
+
+        Assert.Contains("hello", body.Html);
+        Assert.Equal(Logo, Assert.Single(body.EmbeddedImages).Value);
+        Assert.Equal("logo@x", Assert.Single(body.EmbeddedImages).Key);
     }
 
     [Fact]
@@ -126,6 +147,8 @@ public sealed class ImapAttachmentTests
                 else if (command.Contains("BODYSTRUCTURE"))
                     await writer.WriteLineAsync(
                         $"* 1 FETCH (UID 7 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\") BODYSTRUCTURE ({Structure} \"mixed\" (\"boundary\" \"m\") NIL NIL NIL))");
+                else if (command.Contains("BODY.PEEK[]"))
+                    await writer.WriteLineAsync($"* 1 FETCH (UID 7 BODY[] {{{FullMessage.Length}}}\r\n{FullMessage})");
                 else if (command.Contains("BODY.PEEK[2"))
                     await WritePartAsync(writer, command, "application/pdf", Pdf);
                 else if (command.Contains("BODY.PEEK[1.2"))

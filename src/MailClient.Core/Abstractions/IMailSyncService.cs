@@ -24,6 +24,10 @@ public interface IMailSyncService
     // already run for this account (tracked via ISettingsStore).
     Task BackfillReceivedDatesAsync(Guid accountId, CancellationToken ct);
 
+    // Applies a local change (message read, moved, ...) to a folder's counts and raises
+    // FolderCountsChanged, so the sidebar doesn't have to wait for the next sync.
+    Task AdjustFolderCountsAsync(Guid folderId, int unreadDelta, int totalDelta, CancellationToken ct);
+
     // Recomputes the account's virtual "フラグ付き" folder badge (pure local count, no IMAP)
     // and raises FolderCountsChanged. Call after any flag toggle.
     Task RefreshFlaggedFolderCountAsync(Guid accountId, CancellationToken ct);

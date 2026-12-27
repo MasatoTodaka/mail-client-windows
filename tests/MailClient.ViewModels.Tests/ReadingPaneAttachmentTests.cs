@@ -19,6 +19,7 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
     private IReadOnlyList<MailAttachment>? _stored;
     private Dictionary<string, byte[]> _inlineImages = [];
     private List<string> _requestedContentIds = [];
+    private TaskCompletionSource<MessageBody>? _body;
     private int _connections;
     private Exception? _connectError;
     private Exception? _downloadError;
@@ -69,6 +70,8 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
                     return _connectError is null ? Task.CompletedTask : Task.FromException(_connectError);
                 case nameof(IImapAccountClient.FetchAttachmentListAsync):
                     return Task.FromResult<IReadOnlyList<MailAttachment>>([_pdf]);
+                case nameof(IImapAccountClient.FetchBodyAsync):
+                    return _body!.Task;
                 case nameof(IImapAccountClient.FetchInlineImagesAsync):
                     _requestedContentIds.AddRange((IEnumerable<string>)args[2]!);
                     return Task.FromResult<IReadOnlyDictionary<string, byte[]>>(_inlineImages);
@@ -170,6 +173,42 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
         await _viewModel.LoadAsync(_message);
         Assert.Equal([1, 2, 3], await ReadInlineAsync(urls[1]));
         Assert.Equal(1, _connections);
+    }
+
+    [Fact]
+    public async Task EmbeddedImages_ThatCameWithTheBody_AreNotFetchedAgain()
+    {
+        _message.IsBodyDownloaded = false;
+        _body = new();
+        _body.SetResult(new MessageBody(null, "<img src=\"cid:logo@x\">", new Dictionary<string, byte[]> { ["logo@x"] = [7] }));
+
+        await _viewModel.LoadAsync(_message);
+
+        Assert.Equal([7], await ReadInlineAsync(InlineUrls()[0]));
+        Assert.Empty(_requestedContentIds);
+        Assert.Equal(1, _connections);
+    }
+
+    [Fact]
+    public async Task SlowBody_DoesNotReplaceTheMessageOpenedAfterIt()
+    {
+        var slow = new MailMessage
+        {
+            Id = Guid.NewGuid(), AccountId = _message.AccountId, FolderId = _message.FolderId, Uid = 2,
+            Subject = "", FromDisplay = "", FromAddress = "", ToRecipients = "", Date = DateTimeOffset.UtcNow, IsRead = true,
+        };
+        _body = new();
+
+        var slowLoad = _viewModel.LoadAsync(slow);
+        await _viewModel.LoadAsync(_message);
+        _body.SetResult(new MessageBody(null, "<p>slow</p>", new Dictionary<string, byte[]>()));
+        await slowLoad;
+
+        Assert.Equal("body", _viewModel.PlainTextBody);
+        Assert.Null(_viewModel.HtmlBody);
+        Assert.False(_viewModel.IsHtml);
+        Assert.False(_viewModel.IsBusy);
+        Assert.True(slow.IsBodyDownloaded);
     }
 
     [Fact]
