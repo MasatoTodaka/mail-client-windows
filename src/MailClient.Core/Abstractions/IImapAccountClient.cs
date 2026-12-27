@@ -28,6 +28,14 @@ public interface IImapAccountClient : IDisposable
     Task<(string? TextBody, string? HtmlBody)> FetchBodyAsync(
         string imapFullName, uint uid, CancellationToken ct);
 
+    // Metadata only (BODYSTRUCTURE), nothing is downloaded.
+    Task<IReadOnlyList<MailAttachment>> FetchAttachmentListAsync(
+        string imapFullName, MailMessage message, CancellationToken ct);
+
+    // Downloads just that one part and writes its decoded content to the stream.
+    Task DownloadAttachmentAsync(
+        string imapFullName, MailMessage message, MailAttachment attachment, Stream destination, CancellationToken ct);
+
     Task SetFlagsAsync(string imapFullName, uint uid, bool isRead, bool isFlagged, CancellationToken ct);
     Task MoveAsync(string imapFullName, uint uid, string destinationFullName, CancellationToken ct);
     Task DeleteAsync(string imapFullName, uint uid, CancellationToken ct);

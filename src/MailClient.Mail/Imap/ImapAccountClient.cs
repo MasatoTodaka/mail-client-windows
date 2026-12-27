@@ -166,6 +166,55 @@ public sealed class ImapAccountClient : IImapAccountClient
             message.HtmlBody is null ? null : MojibakeFixer.Fix(message.HtmlBody));
     }
 
+    public async Task<IReadOnlyList<MailAttachment>> FetchAttachmentListAsync(
+        string imapFullName, MailMessage message, CancellationToken ct)
+    {
+        var (_, body) = await FetchStructureAsync(imapFullName, message, ct);
+        return AttachmentParts.Find(body).Select(part => AttachmentParts.ToModel(part, message.Id)).ToList();
+    }
+
+    public async Task DownloadAttachmentAsync(
+        string imapFullName, MailMessage message, MailAttachment attachment, Stream destination, CancellationToken ct)
+    {
+        var (folder, body) = await FetchStructureAsync(imapFullName, message, ct);
+        var part = AttachmentParts.Find(body).FirstOrDefault(p => p.PartSpecifier == attachment.PartSpecifier)
+            ?? throw new InvalidOperationException("サーバー上に添付ファイルが見つかりません。");
+
+        using var entity = await folder.GetBodyPartAsync(new UniqueId(message.Uid), part, ct);
+        switch (entity)
+        {
+            case MessagePart { Message: { } attachedMessage }:
+                await attachedMessage.WriteToAsync(destination, ct);
+                break;
+            case MimePart { Content: { } content }:
+                await content.DecodeToAsync(destination, ct);
+                break;
+            default:
+                throw new InvalidOperationException("添付ファイルの内容を読み取れませんでした。");
+        }
+    }
+
+    private async Task<(IMailFolder Folder, BodyPart? Body)> FetchStructureAsync(
+        string imapFullName, MailMessage message, CancellationToken ct)
+    {
+        var folder = await _client.GetFolderAsync(imapFullName, ct);
+        if (!folder.IsOpen)
+            await folder.OpenAsync(FolderAccess.ReadOnly, ct);
+
+        var summaries = await folder.FetchAsync(
+            [new UniqueId(message.Uid)],
+            MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.BodyStructure, ct);
+        var summary = summaries.FirstOrDefault(s => s.UniqueId.Id == message.Uid)
+            ?? throw new InvalidOperationException("サーバー上にメールが見つかりません。フォルダを更新してください。");
+
+        // A locally moved message keeps its old UID until the folder is synced again, and in the
+        // new folder that UID can belong to a different message. Never hand out that one's files.
+        if (message.MessageId is not null && summary.Envelope?.MessageId is { } serverId && serverId != message.MessageId)
+            throw new InvalidOperationException("メールの移動がまだ反映されていません。フォルダを更新してください。");
+
+        return (folder, summary.Body);
+    }
+
     public async Task SetFlagsAsync(string imapFullName, uint uid, bool isRead, bool isFlagged, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
@@ -259,7 +308,7 @@ public sealed class ImapAccountClient : IImapAccountClient
         IsFlagged = summary.Flags?.HasFlag(MessageFlags.Flagged) ?? false,
         IsAnswered = summary.Flags?.HasFlag(MessageFlags.Answered) ?? false,
         IsDraft = summary.Flags?.HasFlag(MessageFlags.Draft) ?? false,
-        HasAttachments = summary.Attachments?.Any() ?? false,
+        HasAttachments = AttachmentParts.Find(summary.Body).Any(),
         Size = (int)(summary.Size ?? 0),
     };
 

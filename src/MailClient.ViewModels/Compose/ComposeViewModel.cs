@@ -134,5 +134,5 @@ public sealed partial class ComposeViewModel(
 
     private static IEnumerable<string> SplitAddresses(string? joined) =>
         (joined ?? string.Empty)
-            .Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            .Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 }

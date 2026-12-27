@@ -1,8 +1,10 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MailClient.Core;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
+using MailClient.Core.Text;
 using MailClient.ViewModels.Common;
 
 namespace MailClient.ViewModels.Shell;
@@ -14,6 +16,7 @@ namespace MailClient.ViewModels.Shell;
 // OutboxAction so the change survives being offline and replays once connectivity returns.
 public sealed partial class ReadingPaneViewModel(
     IMessageStore messageStore,
+    IAttachmentStore attachmentStore,
     IFolderStore folderStore,
     IAccountStore accountStore,
     ICredentialStore credentialStore,
@@ -45,6 +48,11 @@ public sealed partial class ReadingPaneViewModel(
     [ObservableProperty]
     private bool _remoteImagesAllowed;
 
+    public ObservableCollection<MailAttachment> Attachments { get; } = [];
+
+    [ObservableProperty]
+    private bool _hasAttachments;
+
     // Raised after any change to the open message's state (opened/flag toggled/moved) so the
     // message list can refresh the corresponding row (or remove it, if it moved elsewhere).
     public event EventHandler? MessageStateChanged;
@@ -59,6 +67,7 @@ public sealed partial class ReadingPaneViewModel(
         HasBlockedRemoteImages = false;
         RemoteImagesAllowed = false;
         _rawHtml = null;
+        ShowAttachments([]);
         IsBusy = true;
         try
         {
@@ -84,12 +93,17 @@ public sealed partial class ReadingPaneViewModel(
         catch (Exception ex)
         {
             ErrorMessage = $"本文の取得に失敗しました: {ex.Message}";
+            return;
         }
         finally
         {
             IsBusy = false;
             MessageStateChanged?.Invoke(this, EventArgs.Empty);
         }
+
+        // Last, because it may need the network even when the body was cached, and a slow or
+        // missing connection shouldn't hold up the read state above.
+        await LoadAttachmentsAsync(message);
     }
 
     [RelayCommand]
@@ -134,6 +148,7 @@ public sealed partial class ReadingPaneViewModel(
         PlainTextBody = null;
         HtmlBody = null;
         IsHtml = false;
+        ShowAttachments([]);
         MessageStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -160,19 +175,22 @@ public sealed partial class ReadingPaneViewModel(
 
     private async Task<(string? Text, string? Html)> FetchAndCacheBodyAsync(MailMessage message)
     {
-        var folder = await folderStore.GetByIdAsync(message.FolderId, CancellationToken.None)
-            ?? throw new InvalidOperationException("フォルダが見つかりません。");
-        if (folder.ImapFullName is null)
-            throw new InvalidOperationException("このフォルダはローカル専用のため本文を取得できません。");
-
-        var account = await accountStore.GetByIdAsync(message.AccountId, CancellationToken.None)
-            ?? throw new InvalidOperationException("アカウントが見つかりません。");
-        var password = credentialStore.GetImapPassword(account.Id)
-            ?? throw new ImapAuthenticationException("保存されたパスワードが見つかりません。アカウントを再作成してください。");
-
         using var client = imapClientFactory();
-        await client.ConnectAsync(account, password, CancellationToken.None);
-        var (text, html) = await client.FetchBodyAsync(folder.ImapFullName, message.Uid, CancellationToken.None);
+        var imapFullName = await ConnectForAsync(client, message);
+        var (text, html) = await client.FetchBodyAsync(imapFullName, message.Uid, CancellationToken.None);
+
+        // Same connection, so opening a message for the first time costs one login, not two. The
+        // body must still show if this fails; LoadAttachmentsAsync then retries and reports it.
+        IReadOnlyList<MailAttachment>? attachments = null;
+        try
+        {
+            attachments = await client.FetchAttachmentListAsync(imapFullName, message, CancellationToken.None);
+        }
+        catch
+        {
+            // Retried in LoadAttachmentsAsync.
+        }
+
         await client.DisconnectAsync();
 
         Directory.CreateDirectory(appDataPaths.BodiesDirectory);
@@ -194,8 +212,134 @@ public sealed partial class ReadingPaneViewModel(
         message.BodyTextPath = textPath;
         message.BodyHtmlPath = htmlPath;
         await messageStore.SaveAsync(message, CancellationToken.None);
+        if (attachments is not null)
+            await SaveAttachmentListAsync(message, attachments);
 
         return (text, html);
+    }
+
+    // Connects and returns the IMAP name of the message's folder.
+    private async Task<string> ConnectForAsync(IImapAccountClient client, MailMessage message)
+    {
+        var folder = await folderStore.GetByIdAsync(message.FolderId, CancellationToken.None)
+            ?? throw new InvalidOperationException("フォルダが見つかりません。");
+        if (folder.ImapFullName is null)
+            throw new InvalidOperationException("このフォルダはローカル専用のためサーバーから取得できません。");
+
+        var account = await accountStore.GetByIdAsync(message.AccountId, CancellationToken.None)
+            ?? throw new InvalidOperationException("アカウントが見つかりません。");
+        var password = credentialStore.GetImapPassword(account.Id)
+            ?? throw new ImapAuthenticationException("保存されたパスワードが見つかりません。アカウントを再作成してください。");
+
+        await client.ConnectAsync(account, password, CancellationToken.None);
+        return folder.ImapFullName;
+    }
+
+    // Uses the stored list when there is one. Messages first opened before attachments were
+    // supported have a cached body but no list, so those are looked up on the server once.
+    private async Task LoadAttachmentsAsync(MailMessage message)
+    {
+        try
+        {
+            var attachments = await attachmentStore.GetAsync(message.Id, CancellationToken.None);
+            if (attachments is null)
+            {
+                using var client = imapClientFactory();
+                var imapFullName = await ConnectForAsync(client, message);
+                attachments = await client.FetchAttachmentListAsync(imapFullName, message, CancellationToken.None);
+                await client.DisconnectAsync();
+                await SaveAttachmentListAsync(message, attachments);
+            }
+
+            // The user may have moved on to another message in the meantime.
+            if (ReferenceEquals(SelectedMessage, message))
+                ShowAttachments(attachments);
+        }
+        catch (Exception ex)
+        {
+            // Offline with a cached, attachment-free message is normal and not worth an error.
+            if (message.HasAttachments && ReferenceEquals(SelectedMessage, message))
+                ErrorMessage = $"添付ファイルの一覧を取得できませんでした: {ex.Message}";
+        }
+    }
+
+    private async Task SaveAttachmentListAsync(MailMessage message, IReadOnlyList<MailAttachment> attachments)
+    {
+        await attachmentStore.SaveAsync(message.Id, attachments, CancellationToken.None);
+
+        // Corrects the list's paperclip for messages synced when inline PDFs weren't recognized.
+        if (message.HasAttachments != attachments.Count > 0)
+        {
+            message.HasAttachments = attachments.Count > 0;
+            await messageStore.SaveAsync(message, CancellationToken.None);
+            MessageStateChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void ShowAttachments(IReadOnlyList<MailAttachment> attachments)
+    {
+        Attachments.Clear();
+        foreach (var attachment in attachments)
+            Attachments.Add(attachment);
+        HasAttachments = Attachments.Count > 0;
+    }
+
+    // Returns the local path of the attachment, downloading it the first time. null = failed, with
+    // the reason in ErrorMessage.
+    public async Task<string?> GetAttachmentFileAsync(MailAttachment attachment)
+    {
+        var message = SelectedMessage;
+        if (message is null || message.Id != attachment.MessageId)
+            return null;
+
+        // One directory per attachment, so equal names in different messages don't collide.
+        var directory = Path.Combine(appDataPaths.AttachmentsDirectory, attachment.Id.ToString("N"));
+        var path = Path.Combine(directory, SafeFileName.From(attachment.FileName));
+        if (File.Exists(path))
+            return path;
+
+        ErrorMessage = null;
+        IsBusy = true;
+        var partialPath = Path.Combine(directory, $"{Guid.NewGuid():N}.part");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            using (var client = imapClientFactory())
+            {
+                var imapFullName = await ConnectForAsync(client, message);
+                await using (var stream = File.Create(partialPath))
+                    await client.DownloadAttachmentAsync(imapFullName, message, attachment, stream, CancellationToken.None);
+                await client.DisconnectAsync();
+            }
+
+            // Moved into place only when complete, so a dropped connection can't leave a
+            // truncated file that would be treated as cached next time.
+            File.Move(partialPath, path, overwrite: true);
+            return path;
+        }
+        catch (Exception ex)
+        {
+            TryDelete(partialPath);
+            if (ReferenceEquals(SelectedMessage, message))
+                ErrorMessage = $"添付ファイルの取得に失敗しました: {ex.Message}";
+            return null;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch
+        {
+            // Leftover partial file in a temp folder; harmless.
+        }
     }
 
     // The list previews a message's first lines, but headers don't carry them: derive the preview
