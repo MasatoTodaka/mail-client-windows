@@ -6,6 +6,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:compose="using:MailClient.ViewModels.Compose"
     xmlns:shell="using:MailClient.App.Views.Shell"
+    xmlns:model="using:MailClient.Core.Models"
     mc:Ignorable="d"
     Title="新規メッセージ">
 
@@ -20,18 +21,55 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBox Grid.Row="0" Header="宛先" Text="{x:Bind ViewModel.To, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
-        <TextBox Grid.Row="1" Header="Cc" Text="{x:Bind ViewModel.Cc, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
-        <TextBox Grid.Row="2" Header="件名" Text="{x:Bind ViewModel.Subject, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+        <ComboBox
+            Grid.Row="0"
+            Header="差出人"
+            ItemsSource="{x:Bind ViewModel.Accounts}"
+            SelectedItem="{x:Bind ViewModel.SelectedAccount, Mode=TwoWay}"
+            DisplayMemberPath="EmailAddress"
+            HorizontalAlignment="Stretch"
+            Margin="0,0,0,8"
+            Visibility="{x:Bind ViewModel.CanChooseAccount, Mode=OneWay}" />
+
+        <AutoSuggestBox
+            Grid.Row="1"
+            Header="宛先"
+            Text="{x:Bind ViewModel.To, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+            UpdateTextOnSelect="False"
+            TextChanged="OnRecipientTextChanged"
+            QuerySubmitted="OnRecipientSubmitted"
+            Margin="0,0,0,8">
+            <AutoSuggestBox.ItemTemplate>
+                <DataTemplate x:DataType="model:Contact">
+                    <TextBlock Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" />
+                </DataTemplate>
+            </AutoSuggestBox.ItemTemplate>
+        </AutoSuggestBox>
+        <AutoSuggestBox
+            Grid.Row="2"
+            Header="Cc"
+            Text="{x:Bind ViewModel.Cc, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+            UpdateTextOnSelect="False"
+            TextChanged="OnRecipientTextChanged"
+            QuerySubmitted="OnRecipientSubmitted"
+            Margin="0,0,0,8">
+            <AutoSuggestBox.ItemTemplate>
+                <DataTemplate x:DataType="model:Contact">
+                    <TextBlock Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" />
+                </DataTemplate>
+            </AutoSuggestBox.ItemTemplate>
+        </AutoSuggestBox>
+        <TextBox Grid.Row="3" Header="件名" Text="{x:Bind ViewModel.Subject, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
 
         <!-- Visibility goes by the text shown: x:Bind skips the function when ErrorMessage turns null. -->
         <TextBlock
             x:Name="ErrorText"
-            Grid.Row="3"
+            Grid.Row="4"
             Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
             Foreground="{ThemeResource SystemFillColorCriticalBrush}"
             TextWrapping="Wrap"
@@ -40,7 +78,7 @@
 
         <!-- Scrolls on its own when there are many, so they can't push the body out of view. -->
         <ScrollViewer
-            Grid.Row="4"
+            Grid.Row="5"
             MaxHeight="150"
             Margin="0,0,0,8"
             Visibility="{x:Bind AttachmentsVisibility(ViewModel.Attachments.Count), Mode=OneWay}">
@@ -92,7 +130,7 @@
         </ScrollViewer>
 
         <TextBox
-            Grid.Row="5"
+            Grid.Row="6"
             Text="{x:Bind ViewModel.Body, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
             AcceptsReturn="True"
             TextWrapping="Wrap"
@@ -100,7 +138,7 @@
             ScrollViewer.VerticalScrollBarVisibility="Auto"
             Margin="0,0,0,8" />
 
-        <StackPanel Grid.Row="6" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Left">
+        <StackPanel Grid.Row="7" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Left">
             <Button Click="OnAttachClick" AutomationProperties.Name="ファイルを添付">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <FontIcon Glyph="&#xE723;" FontSize="14" />
@@ -115,9 +153,9 @@
                 Visibility="{x:Bind AttachmentsVisibility(ViewModel.Attachments.Count), Mode=OneWay}" />
         </StackPanel>
 
-        <StackPanel Grid.Row="6" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <StackPanel Grid.Row="7" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
             <ProgressRing IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Width="16" Height="16" VerticalAlignment="Center" />
-            <Button Content="キャンセル" Click="OnCancelClick" />
+            <Button Content="閉じる" Click="OnCancelClick" />
             <Button Content="送信" Command="{x:Bind ViewModel.SendCommand}" Style="{ThemeResource AccentButtonStyle}" />
         </StackPanel>
     </Grid>

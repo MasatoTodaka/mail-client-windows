@@ -354,6 +354,15 @@ public sealed class ImapAccountClient : IImapAccountClient
         };
     }
 
+    public async Task MarkAnsweredAsync(string imapFullName, uint uid, CancellationToken ct)
+    {
+        var folder = await _client.GetFolderAsync(imapFullName, ct);
+        if (folder.Access != FolderAccess.ReadWrite) // FindUidAsync may have opened it read-only
+            await folder.OpenAsync(FolderAccess.ReadWrite, ct);
+
+        await folder.AddFlagsAsync(new UniqueId(uid), MessageFlags.Answered, true, ct);
+    }
+
     public async Task<uint?> MoveAsync(string imapFullName, uint uid, string destinationFullName, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);

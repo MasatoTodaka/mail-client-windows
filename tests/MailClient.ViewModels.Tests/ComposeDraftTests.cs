@@ -1,0 +1,201 @@
+using System.Text.Json;
+using MailClient.Core;
+using MailClient.Core.Abstractions;
+using MailClient.Core.Models;
+using MailClient.ViewModels.Compose;
+using MimeKit;
+using Xunit;
+using Stub = MailClient.ViewModels.Tests.ReadingPaneAttachmentTests.Stub;
+
+namespace MailClient.ViewModels.Tests;
+
+public sealed class ComposeDraftTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("mailclient-test-").FullName;
+    private readonly List<OutboxAction> _queued = [];
+    private readonly Dictionary<Guid, Draft> _drafts = [];
+    private readonly Account _first = NewAccount("first@example.test", "山田\n営業部");
+    private readonly Account _second = NewAccount("second@example.test", null);
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private static Account NewAccount(string address, string? signature) => new()
+    {
+        Id = Guid.NewGuid(), DisplayName = "", EmailAddress = address, Signature = signature,
+        ImapHost = "", ImapPort = 1, ImapSecurity = SecurityMode.None, ImapUsername = "",
+        SmtpHost = "", SmtpPort = 1, SmtpSecurity = SecurityMode.None, SmtpUsername = "",
+    };
+
+    private MailMessage Source() => new()
+    {
+        Id = Guid.NewGuid(), AccountId = _first.Id, FolderId = Guid.NewGuid(), Uid = 1, MessageId = "b@x", References = "a@x",
+        Subject = "hi", FromDisplay = "", FromAddress = "a@example.test", ToRecipients = "", Date = DateTimeOffset.UtcNow,
+    };
+
+    private IDraftStore DraftStore() => Stub.Of<IDraftStore>((method, args) =>
+    {
+        switch (method)
+        {
+            case "SaveAsync": _drafts[((Draft)args[0]!).Id] = (Draft)args[0]!; return Task.CompletedTask;
+            case "DeleteAsync": _drafts.Remove((Guid)args[0]!); return Task.CompletedTask;
+            default: return Task.FromResult<IReadOnlyList<Draft>>(_drafts.Values.ToList());
+        }
+    });
+
+    private IOutboxStore OutboxStore() => Stub.Of<IOutboxStore>((method, args) =>
+    {
+        if (method == "GetUnsentAsync")
+            return Task.FromResult<IReadOnlyList<OutboxAction>>(_queued.ToList());
+        _queued.Add((OutboxAction)args[0]!);
+        return Task.CompletedTask;
+    });
+
+    private ComposeViewModel NewViewModel() => new(
+        Stub.Of<IAccountStore>((method, args) => method == "GetAllAsync"
+            ? Task.FromResult<IReadOnlyList<Account>>([_first, _second])
+            : Task.FromResult<Account?>((Guid)args[0]! == _first.Id ? _first : _second)),
+        OutboxStore(), new FakeOutboxProcessor(), new AppDataPaths(_root), DraftStore(),
+        Stub.Of<IContactStore>((_, _) => Task.FromResult<IReadOnlyList<Contact>>([])));
+
+    [Fact]
+    public async Task NewMessage_HasTheSignature_AndFollowsTheAccount()
+    {
+        var viewModel = NewViewModel();
+        await viewModel.PrepareNewAsync(_first.Id);
+        Assert.Equal("\n\n山田\n営業部", viewModel.Body);
+
+        viewModel.SelectedAccount = _second;
+        Assert.Equal("", viewModel.Body);
+        viewModel.SelectedAccount = _first;
+        Assert.False(viewModel.HasChanges);
+
+        viewModel.Body = "本文\r\r山田\r営業部"; // as edited in a TextBox
+        Assert.True(viewModel.HasChanges);
+        viewModel.SelectedAccount = _second;
+        Assert.Equal("本文", viewModel.Body);
+    }
+
+    [Fact]
+    public async Task Reply_PutsTheSignatureAboveTheQuote()
+    {
+        var viewModel = NewViewModel();
+        await viewModel.PrepareAsync(ComposeMode.Reply, Source(), "元の文");
+        Assert.True(viewModel.Body.IndexOf("営業部") < viewModel.Body.IndexOf("元の文"));
+        Assert.StartsWith("\n\n山田", viewModel.Body);
+        Assert.False(viewModel.HasChanges);
+    }
+
+    [Fact]
+    public async Task Typing_IsSavedByItself_AndSendingRemovesTheDraft()
+    {
+        var viewModel = NewViewModel();
+        await viewModel.PrepareNewAsync(_first.Id);
+        viewModel.To = "b@example.test";
+        for (var i = 0; i < 100 && _drafts.Count == 0; i++)
+            await Task.Delay(100);
+        Assert.Equal("b@example.test", Assert.Single(_drafts).Value.To);
+
+        await viewModel.SendCommand.ExecuteAsync(null);
+        Assert.True(viewModel.IsQueued);
+        Assert.Empty(_drafts);
+        Assert.False(viewModel.HasChanges);
+    }
+
+    [Fact]
+    public async Task ReopenedDraft_KeepsEverything_AndStaysWhenClosedUnchanged()
+    {
+        var file = Path.Combine(_root, "a.txt");
+        File.WriteAllText(file, "x");
+        var source = Source();
+        var viewModel = NewViewModel();
+        await viewModel.PrepareAsync(ComposeMode.Reply, source, "q");
+        viewModel.Body = "続き\r次の行";
+        viewModel.AddFiles([file]);
+        await viewModel.SaveAndCloseAsync();
+
+        var reopened = NewViewModel();
+        reopened.Open(Assert.Single(_drafts).Value);
+        Assert.Equal("続き\n次の行", reopened.Body);
+        Assert.False(reopened.HasChanges);
+        await reopened.CloseUnchangedAsync();
+        Assert.Single(_drafts);
+
+        var again = NewViewModel();
+        again.Open(_drafts.Values.Single());
+        await again.SendCommand.ExecuteAsync(null);
+        var payload = JsonSerializer.Deserialize<OutboxSendPayload>(Assert.Single(_queued).PayloadJson!)!;
+        Assert.Equal(source.Id, payload.AnswersMessageId);
+        var sent = MimeMessage.Load(payload.EmlFilePath);
+        Assert.Equal("b@x", sent.InReplyTo);
+        Assert.Equal(["a@x", "b@x"], sent.References);
+        Assert.Single(sent.Attachments);
+    }
+
+    [Fact]
+    public async Task Discarding_RemovesWhatWasSaved()
+    {
+        var viewModel = NewViewModel();
+        await viewModel.PrepareNewAsync(_first.Id);
+        viewModel.Subject = "x";
+        await viewModel.SaveDraftAsync();
+        await viewModel.DiscardAsync();
+        await viewModel.SaveDraftAsync();
+        Assert.Empty(_drafts);
+    }
+
+    [Fact]
+    public async Task AMistypedAddress_IsReportedBeforeSending()
+    {
+        var viewModel = NewViewModel();
+        await viewModel.PrepareNewAsync(_first.Id);
+        viewModel.To = "b@example.test; tanaka";
+        await viewModel.SendCommand.ExecuteAsync(null);
+        Assert.Contains("tanaka", viewModel.ErrorMessage);
+        Assert.Empty(_queued);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EditingAnUnsentMessage_MakesItADraft_UnlessItWentOutMeanwhile(bool isStillQueued)
+    {
+        var file = Path.Combine(_root, "a.txt");
+        File.WriteAllText(file, "content");
+        var viewModel = NewViewModel();
+        await viewModel.PrepareNewAsync(_first.Id);
+        (viewModel.To, viewModel.Subject, viewModel.Body) = ("wrong@example.test", "件名", "一\r二");
+        viewModel.AddFiles([file]);
+        await viewModel.SendCommand.ExecuteAsync(null);
+        File.Delete(file);
+
+        var processor = Stub.Of<IOutboxProcessor>((method, _) =>
+            method == "CancelSendAsync" ? Task.FromResult(isStillQueued) : null);
+        var outgoing = new OutgoingViewModel(OutboxStore(), processor, DraftStore(), new AppDataPaths(_root), new FakeUiDispatcher());
+        await outgoing.RefreshAsync();
+        var item = Assert.Single(outgoing.Unsent);
+        Assert.Equal(("件名", "wrong@example.test"), (item.Subject, item.Recipients));
+
+        var draft = await outgoing.EditUnsentAsync(item);
+        if (!isStillQueued)
+        {
+            Assert.Null(draft);
+            Assert.NotNull(outgoing.ErrorMessage);
+            Assert.Empty(_drafts);
+            return;
+        }
+        Assert.Equal(("wrong@example.test", "件名", "一\n二"), (draft!.To, draft.Subject, draft.Body));
+        Assert.Equal("content", File.ReadAllText(Assert.Single(draft.Attachments).Path!));
+        Assert.Single(_drafts);
+    }
+
+    [Fact]
+    public void Suggestions_AreForTheAddressBeingTyped()
+    {
+        Contact[] contacts = [new("taro@x.jp", "山田太郎"), new("hanako@x.jp", "山田花子")];
+        Assert.Equal(2, RecipientText.Suggest("山田", contacts).Count);
+        Assert.Equal("hanako@x.jp", Assert.Single(RecipientText.Suggest("taro@x.jp; 山", contacts)).Address);
+        Assert.Empty(RecipientText.Suggest("taro@x.jp; ", contacts));
+        Assert.Equal("taro@x.jp; hanako@x.jp; ", RecipientText.Complete("taro@x.jp; 山", "hanako@x.jp"));
+        Assert.Equal("taro@x.jp; ", RecipientText.Complete("ta", "taro@x.jp"));
+    }
+}

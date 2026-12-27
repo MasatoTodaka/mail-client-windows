@@ -142,6 +142,13 @@
                                     TextTrimming="CharacterEllipsis" />
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <FontIcon
+                                        Glyph="&#xE97A;"
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextSecondaryBrush}"
+                                        ToolTipService.ToolTip="返信済み"
+                                        AutomationProperties.Name="返信済み"
+                                        Visibility="{x:Bind IsAnswered, Converter={StaticResource BoolToVisibilityConverter}, Mode=OneWay}" />
+                                    <FontIcon
                                         Glyph="&#xE129;"
                                         FontSize="12"
                                         Foreground="{ThemeResource FlagBrush}"

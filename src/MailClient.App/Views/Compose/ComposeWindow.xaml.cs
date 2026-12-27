@@ -1,4 +1,5 @@
 using MailClient.App.Views.Shell;
+using MailClient.Core.Models;
 using MailClient.ViewModels.Compose;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
@@ -21,6 +22,108 @@ public sealed partial class ComposeWindow : Window
             if (e.PropertyName == nameof(ComposeViewModel.IsQueued) && ViewModel.IsQueued)
                 Close();
         };
+
+        // Only raised for the user closing the window, not for Close().
+        AppWindow.Closing += async (_, e) =>
+        {
+            e.Cancel = true;
+            await CloseAfterAskingAsync();
+        };
+        Closed += async (_, _) => await App.Services.GetRequiredService<OutgoingViewModel>().RefreshAsync();
+    }
+
+    // For a message that isn't based on another one.
+    public static async Task OpenNewAsync(Guid? accountId)
+    {
+        var viewModel = App.Services.GetRequiredService<ComposeViewModel>();
+        await viewModel.PrepareNewAsync(accountId);
+        new ComposeWindow(viewModel).Activate();
+    }
+
+    private static readonly Dictionary<Guid, ComposeWindow> OpenDrafts = [];
+
+    public static void OpenDraft(Draft draft)
+    {
+        // Two windows on the same draft would overwrite each other's changes.
+        if (OpenDrafts.TryGetValue(draft.Id, out var open))
+        {
+            open.Activate();
+            return;
+        }
+
+        var viewModel = App.Services.GetRequiredService<ComposeViewModel>();
+        viewModel.Open(draft);
+        var window = OpenDrafts[draft.Id] = new ComposeWindow(viewModel);
+        window.Closed += (_, _) => OpenDrafts.Remove(draft.Id);
+        window.Activate();
+    }
+
+    public static bool IsOpen(Draft draft) => OpenDrafts.ContainsKey(draft.Id);
+
+    private bool _isAsking;
+
+    private async Task CloseAfterAskingAsync()
+    {
+        if (_isAsking || ViewModel.IsBusy) // about to be sent
+            return;
+
+        _isAsking = true;
+        try
+        {
+            if (!ViewModel.HasChanges)
+            {
+                await ViewModel.CloseUnchangedAsync();
+                Close();
+                return;
+            }
+
+            var answer = await new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot,
+                Title = "下書きに保存しますか？",
+                Content = "保存すると、メイン画面の「下書き・未送信」から続きを書けます。",
+                PrimaryButtonText = "保存",
+                SecondaryButtonText = "破棄",
+                CloseButtonText = "書き続ける",
+                DefaultButton = ContentDialogButton.Primary,
+            }.ShowAsync();
+
+            if (answer == ContentDialogResult.Primary)
+                await ViewModel.SaveAndCloseAsync();
+            else if (answer == ContentDialogResult.Secondary)
+                await ViewModel.DiscardAsync();
+            else
+                return;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = $"下書きを保存できませんでした: {ex.Message}";
+        }
+        finally
+        {
+            _isAsking = false;
+        }
+    }
+
+    private async void OnRecipientTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs e)
+    {
+        if (e.Reason != AutoSuggestionBoxTextChangeReason.UserInput)
+            return;
+
+        var text = sender.Text;
+        var suggestions = await ViewModel.SuggestRecipientsAsync(text);
+        if (sender.Text == text)
+            sender.ItemsSource = suggestions;
+    }
+
+    private void OnRecipientSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs e)
+    {
+        if (e.ChosenSuggestion is not Contact contact)
+            return;
+
+        sender.Text = RecipientText.Complete(sender.Text, contact.Address);
+        sender.ItemsSource = null;
     }
 
     private async void OnAttachClick(object sender, RoutedEventArgs e)
@@ -46,7 +149,7 @@ public sealed partial class ComposeWindow : Window
 
     private Visibility AttachmentsVisibility(int count) => count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
-    private void OnCancelClick(object sender, RoutedEventArgs e) => Close();
+    private async void OnCancelClick(object sender, RoutedEventArgs e) => await CloseAfterAskingAsync();
 
     private Visibility ErrorMessageVisibility(string? errorMessage) =>
         string.IsNullOrEmpty(errorMessage) ? Visibility.Collapsed : Visibility.Visible;

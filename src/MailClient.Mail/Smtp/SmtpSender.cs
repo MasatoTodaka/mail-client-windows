@@ -26,15 +26,31 @@ public sealed class SmtpSender : ISmtpSender
             await client.ConnectAsync(account.SmtpHost, account.SmtpPort, options, ct);
             await client.AuthenticateAsync(account.SmtpUsername, password, ct);
             await client.SendAsync(message, ct);
-            await client.DisconnectAsync(true, ct);
         }
         catch (AuthenticationException ex)
         {
             throw new SmtpAuthenticationException("SMTP認証に失敗しました。ユーザー名またはパスワードを確認してください。", ex);
         }
+        catch (SmtpCommandException ex) when ((int)ex.StatusCode >= 500)
+        {
+            throw new SmtpRejectedException(
+                ex.Mailbox is null
+                    ? $"サーバーが送信を拒否しました: {ex.Message}"
+                    : $"サーバーが宛先「{ex.Mailbox.Address}」を受け付けませんでした: {ex.Message}", ex);
+        }
         catch (Exception ex) when (ex is not SmtpAuthenticationException and not OperationCanceledException)
         {
             throw new SmtpConnectionException($"SMTPサーバーに接続または送信できませんでした: {ex.Message}", ex);
+        }
+
+        // Outside the above: the message is on its way, and reporting a failure would send it twice.
+        try
+        {
+            await client.DisconnectAsync(true, ct);
+        }
+        catch
+        {
+            // Disposed below anyway.
         }
     }
 }

@@ -68,6 +68,32 @@ public sealed partial class SettingsViewModel(
         _isLoadingShowSenderLogosEnabled = false;
     }
 
+    private Task _savingSignature = Task.CompletedTask;
+
+    // Called for every keystroke; one after the other, so that the last one wins.
+    public Task SetSignatureAsync(Account account, string signature)
+    {
+        if ((account.Signature ?? string.Empty) == signature)
+            return Task.CompletedTask;
+
+        account.Signature = signature.Length == 0 ? null : signature;
+        return _savingSignature = SaveAsync(_savingSignature);
+
+        async Task SaveAsync(Task previous)
+        {
+            await previous;
+            try
+            {
+                await accountStore.SaveAsync(account, CancellationToken.None);
+                ErrorMessage = null;
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"署名を保存できませんでした: {ex.Message}";
+            }
+        }
+    }
+
     [RelayCommand]
     private async Task DeleteAccountAsync(Account account)
     {

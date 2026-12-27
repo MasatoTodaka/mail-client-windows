@@ -5,5 +5,9 @@ namespace MailClient.Core.Abstractions;
 public sealed class SmtpAuthenticationException(string message, Exception? inner = null)
     : Exception(message, inner);
 
+// The server understood, and said no (unknown recipient, too large, ...). Trying again won't help.
+public sealed class SmtpRejectedException(string message, Exception? inner = null)
+    : Exception(message, inner);
+
 public sealed class SmtpConnectionException(string message, Exception? inner = null)
     : Exception(message, inner);

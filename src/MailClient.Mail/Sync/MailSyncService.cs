@@ -542,7 +542,8 @@ public sealed class MailSyncService(
         Snippet = header.Snippet,
         IsRead = header.IsRead,
         IsFlagged = header.IsFlagged,
-        IsAnswered = header.IsAnswered,
+        // Nothing ever takes it back, and the server may not have heard of our reply yet.
+        IsAnswered = header.IsAnswered || existing?.IsAnswered == true,
         IsDraft = header.IsDraft,
         HasAttachments = header.HasAttachments,
         Size = header.Size,

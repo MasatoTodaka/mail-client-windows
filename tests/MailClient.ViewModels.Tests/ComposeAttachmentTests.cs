@@ -33,7 +33,8 @@ public sealed class ComposeAttachmentTests : IDisposable
             _queued.Add((OutboxAction)args[0]!);
             return Task.CompletedTask;
         });
-        _viewModel = new ComposeViewModel(accounts, outbox, new FakeOutboxProcessor(), new AppDataPaths(_root));
+        _viewModel = new ComposeViewModel(accounts, outbox, new FakeOutboxProcessor(), new AppDataPaths(_root),
+            Stub.Of<IDraftStore>((_, _) => Task.CompletedTask), Stub.Of<IContactStore>((_, _) => throw new NotImplementedException()));
         _viewModel.Prepare(ComposeMode.Forward, _source, "text");
         _viewModel.To = "b@example.test";
     }

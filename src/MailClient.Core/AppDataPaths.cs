@@ -14,6 +14,9 @@ public sealed class AppDataPaths(string rootDirectory)
     public string InlineImagesDirectory(Guid messageId) => Path.Combine(BodiesDirectory, messageId.ToString("N"));
 
     public string OutboxDirectory => Path.Combine(RootDirectory, "Outbox");
+
+    // Attachments of drafts that have no file of their own elsewhere.
+    public string DraftsDirectory(Guid draftId) => Path.Combine(RootDirectory, "Drafts", draftId.ToString("N"));
     public string LogosDirectory => Path.Combine(RootDirectory, "Logos");
 
     // Attachments are opened by other apps, which can't see this packaged app's redirected

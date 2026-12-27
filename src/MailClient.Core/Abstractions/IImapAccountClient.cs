@@ -56,6 +56,8 @@ public interface IImapAccountClient : IDisposable
     // The Message-Id of every message in the folder, by UID. null = incomplete, as above.
     Task<IReadOnlyDictionary<uint, string?>?> ListMessageIdsAsync(string imapFullName, CancellationToken ct);
 
+    Task MarkAnsweredAsync(string imapFullName, uint uid, CancellationToken ct);
+
     // null = leave as it is on the server, like all other flags.
     Task SetFlagsAsync(string imapFullName, uint uid, bool? isRead, bool? isFlagged, CancellationToken ct);
 

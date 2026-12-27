@@ -60,6 +60,13 @@ public sealed partial class SettingsWindow : Window
             await ViewModel.DeleteAccountCommand.ExecuteAsync(account);
     }
 
+    private async void OnSignatureTextChanged(object sender, TextChangedEventArgs e)
+    {
+        // The TextBox separates lines with a bare CR.
+        if (sender is TextBox { Tag: Account account } box)
+            await ViewModel.SetSignatureAsync(account, box.Text.ReplaceLineEndings("\n"));
+    }
+
     private void OnManageRulesClick(object sender, RoutedEventArgs e)
     {
         var rulesViewModel = App.Services.GetRequiredService<RulesViewModel>();

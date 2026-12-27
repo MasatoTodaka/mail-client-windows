@@ -18,10 +18,10 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
         command.CommandText = """
             INSERT INTO outbox_actions (
                 id, account_id, type, message_id, target_folder_id, payload_json,
-                created_at, attempt_count, last_error)
+                created_at, attempt_count, last_error, is_blocked)
             VALUES (
                 $id, $accountId, $type, $messageId, $targetFolderId, $payloadJson,
-                $createdAt, $attemptCount, $lastError);
+                $createdAt, $attemptCount, $lastError, $isBlocked);
             """;
         command.Parameters.AddWithValue("$id", action.Id.ToString());
         command.Parameters.AddWithValue("$accountId", action.AccountId.ToString());
@@ -32,6 +32,7 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
         command.Parameters.AddWithValue("$createdAt", action.CreatedAt.ToString("o"));
         command.Parameters.AddWithValue("$attemptCount", action.AttemptCount);
         command.Parameters.AddWithValue("$lastError", (object?)action.LastError ?? DBNull.Value);
+        command.Parameters.AddWithValue("$isBlocked", action.IsBlocked);
         await command.ExecuteNonQueryAsync(ct);
     }
 
@@ -60,19 +61,45 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task MarkFailedAsync(Guid actionId, string error, CancellationToken ct)
+    public async Task MarkFailedAsync(Guid actionId, string error, bool isBlocked, CancellationToken ct)
     {
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             UPDATE outbox_actions
-            SET attempt_count = attempt_count + 1, last_error = $error
+            SET attempt_count = attempt_count + 1, last_error = $error, is_blocked = $isBlocked
             WHERE id = $id;
             """;
         command.Parameters.AddWithValue("$error", error);
+        command.Parameters.AddWithValue("$isBlocked", isBlocked);
         command.Parameters.AddWithValue("$id", actionId.ToString());
         await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task UnblockAsync(Guid actionId, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE outbox_actions SET is_blocked = 0 WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", actionId.ToString());
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<OutboxAction>> GetUnsentAsync(CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM outbox_actions WHERE type = $type ORDER BY created_at;";
+        command.Parameters.AddWithValue("$type", (int)OutboxActionType.SendMessage);
+
+        var actions = new List<OutboxAction>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            actions.Add(Map(reader));
+        return actions;
     }
 
     private static OutboxAction Map(SqliteDataReader reader)
@@ -97,6 +124,7 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
             CreatedAt = DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("created_at")), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
             AttemptCount = (int)reader.GetInt64(reader.GetOrdinal("attempt_count")),
             LastError = GetNullableString("last_error"),
+            IsBlocked = reader.GetInt64(reader.GetOrdinal("is_blocked")) != 0,
         };
     }
 }

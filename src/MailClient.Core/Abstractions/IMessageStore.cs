@@ -65,5 +65,6 @@ public interface IMessageStore
     // read or flagged here, since its reference was read.
     Task ApplyServerStatesAsync(IReadOnlyCollection<(LocalMessageRef Message, ServerMessageState State)> changes, CancellationToken ct);
     Task SetReadAsync(Guid id, bool isRead, CancellationToken ct);
+    Task SetAnsweredAsync(Guid id, CancellationToken ct);
     Task SetFlaggedAsync(Guid id, bool isFlagged, CancellationToken ct);
 }

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -11,19 +12,33 @@ using MimeKit;
 namespace MailClient.ViewModels.Compose;
 
 // M6: builds a real RFC 5322 message (via MimeKit) and queues it as an Outbox SendMessage
-// action. Actual delivery is wired up in M7 once ISmtpSender exists — until then the action
-// simply stays queued (OutboxProcessor reports it as not-yet-supported on each retry).
+// action. While it is being written it is saved as a draft every so often.
 public sealed partial class ComposeViewModel(
     IAccountStore accountStore,
     IOutboxStore outboxStore,
     IOutboxProcessor outboxProcessor,
-    AppDataPaths appDataPaths) : ViewModelBase
+    AppDataPaths appDataPaths,
+    IDraftStore draftStore,
+    IContactStore contactStore) : ViewModelBase
 {
     // What iCloud accepts, and within the limits of the other big providers. Checked here because
     // a message the server turns down would sit in the Outbox without the user noticing.
     public const long MaxAttachmentBytes = 20_000_000;
 
+    private static readonly TimeSpan AutoSaveDelay = TimeSpan.FromSeconds(2);
+
     private Guid _accountId;
+    private ReplyContext? _reply;
+    private string _signatureBlock = string.Empty;
+    private IReadOnlyList<Contact>? _contacts;
+
+    private Guid _draftId = Guid.NewGuid();
+    private bool _isOpenedDraft;
+    private bool _isDraftSaved;
+    private bool _isFinished; // sent, discarded or closed: nothing may be saved any more
+    private string? _untouched; // content before the user did anything; null = not prepared yet
+    private CancellationTokenSource? _autoSaveCts;
+    private readonly SemaphoreSlim _draftGate = new(1, 1);
     private Task _forwardedAttachments = Task.CompletedTask;
 
     public ObservableCollection<ComposeAttachment> Attachments { get; } = [];
@@ -46,9 +61,57 @@ public sealed partial class ComposeViewModel(
     [ObservableProperty]
     private bool _isQueued;
 
-    public void Prepare(ComposeMode mode, MailMessage sourceMessage, string? quotedBodyText)
+    // Only filled for a new message; a reply goes out from the account that got the original.
+    public ObservableCollection<Account> Accounts { get; } = [];
+
+    [ObservableProperty]
+    private Account? _selectedAccount;
+
+    [ObservableProperty]
+    private bool _canChooseAccount;
+
+    public async Task PrepareNewAsync(Guid? accountId)
+    {
+        foreach (var account in await accountStore.GetAllAsync(CancellationToken.None))
+            Accounts.Add(account);
+        SelectedAccount = Accounts.FirstOrDefault(a => a.Id == accountId) ?? Accounts.FirstOrDefault();
+        CanChooseAccount = Accounts.Count > 1;
+        if (SelectedAccount is null)
+            ErrorMessage = "送信元アカウントが見つかりません。";
+        _untouched = Snapshot();
+    }
+
+    partial void OnSelectedAccountChanged(Account? value)
+    {
+        if (value is null)
+            return;
+
+        var isUntouched = _untouched is null || !HasChanges;
+        _accountId = value.Id;
+        var body = Body.ReplaceLineEndings("\n");
+        var signatureBlock = SignatureBlock(value.Signature);
+        if (body.EndsWith(_signatureBlock, StringComparison.Ordinal))
+            Body = body[..^_signatureBlock.Length] + signatureBlock;
+        _signatureBlock = signatureBlock;
+        if (isUntouched)
+            _untouched = Snapshot();
+    }
+
+    // Leaves an empty line to start writing in above it.
+    private static string SignatureBlock(string? signature) =>
+        string.IsNullOrWhiteSpace(signature) ? string.Empty : $"\n\n{signature.ReplaceLineEndings("\n").TrimEnd()}";
+
+    public async Task PrepareAsync(ComposeMode mode, MailMessage sourceMessage, string? quotedBodyText)
+    {
+        var account = await accountStore.GetByIdAsync(sourceMessage.AccountId, CancellationToken.None);
+        Prepare(mode, sourceMessage, quotedBodyText, account?.Signature);
+    }
+
+    public void Prepare(ComposeMode mode, MailMessage sourceMessage, string? quotedBodyText, string? signature = null)
     {
         _accountId = sourceMessage.AccountId;
+        if (mode != ComposeMode.Forward)
+            _reply = new ReplyContext(sourceMessage.Id, sourceMessage.MessageId, sourceMessage.References);
 
         var quotedHeader = $"{sourceMessage.FromDisplay} ({sourceMessage.Date:yyyy/MM/dd HH:mm}) wrote:";
         var quotedBody = string.Join(
@@ -78,6 +141,135 @@ public sealed partial class ComposeViewModel(
                 Body = $"\n\n--- Forwarded message ---\nFrom: {sourceMessage.FromDisplay} <{sourceMessage.FromAddress}>\nSubject: {sourceMessage.Subject}\n\n{quotedBodyText}";
                 break;
         }
+        Body = SignatureBlock(signature) + Body;
+        _untouched = Snapshot();
+    }
+
+    public void Open(Draft draft)
+    {
+        _draftId = draft.Id;
+        _accountId = draft.AccountId;
+        _reply = draft.Reply;
+        _isOpenedDraft = _isDraftSaved = true;
+        (To, Cc, Subject, Body) = (draft.To, draft.Cc, draft.Subject, draft.Body);
+
+        foreach (var saved in draft.Attachments)
+        {
+            var file = saved.Path is null ? null : new FileInfo(saved.Path);
+            Attachments.Add(file is { Exists: true }
+                ? new ComposeAttachment(saved.FileName, saved.ContentType) { Path = saved.Path, Size = file.Length }
+                : new ComposeAttachment(saved.FileName, saved.ContentType) { HasFailed = true });
+        }
+        UpdateTotal();
+        if (Attachments.FirstOrDefault(a => a.HasFailed) is { } missing)
+            ErrorMessage = $"「{missing.FileName}」が見つかりません。もう一度添付してください。";
+        _untouched = Snapshot();
+    }
+
+    // Whether closing the window would lose something the user did.
+    public bool HasChanges => !_isFinished && _untouched is not null && Snapshot() != _untouched;
+
+    // An edited TextBox separates lines with a bare CR, which is no change by itself.
+    private string Snapshot() => string.Join('\0',
+        [To, Cc, Subject, Body.ReplaceLineEndings("\n"), .. Attachments.Select(a => a.Path ?? a.FileName)]);
+
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(To) or nameof(Cc) or nameof(Subject) or nameof(Body) or nameof(TotalAttachmentBytes))
+            _ = AutoSaveAsync();
+    }
+
+    private async Task AutoSaveAsync()
+    {
+        _autoSaveCts?.Cancel();
+        if (_untouched is null || _isFinished)
+            return;
+
+        var cts = _autoSaveCts = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(AutoSaveDelay, cts.Token);
+            if (HasChanges)
+                await SaveDraftAsync();
+        }
+        catch
+        {
+            // Superseded by further typing, or not saved: tried again with the next change, and
+            // when the window is closed (where a failure is reported).
+        }
+    }
+
+    public async Task SaveDraftAsync()
+    {
+        await _draftGate.WaitAsync();
+        try
+        {
+            if (_isFinished)
+                return;
+
+            await draftStore.SaveAsync(new Draft
+            {
+                Id = _draftId,
+                AccountId = _accountId,
+                To = To,
+                Cc = Cc,
+                Subject = Subject,
+                Body = Body.ReplaceLineEndings("\n"),
+                Attachments = Attachments.Select(a => new DraftAttachment(a.FileName, a.ContentType, a.Path)).ToList(),
+                Reply = _reply,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            }, CancellationToken.None);
+            _isDraftSaved = true;
+        }
+        finally
+        {
+            _draftGate.Release();
+        }
+    }
+
+    // Closes a message without changes: whatever was saved on the way is no longer wanted either,
+    // unless it was a draft to begin with.
+    public Task CloseUnchangedAsync() => _isOpenedDraft ? FinishAsync(deleteDraft: false) : FinishAsync(deleteDraft: true);
+
+    public async Task SaveAndCloseAsync()
+    {
+        await SaveDraftAsync();
+        await FinishAsync(deleteDraft: false);
+    }
+
+    public Task DiscardAsync() => FinishAsync(deleteDraft: true);
+
+    private async Task FinishAsync(bool deleteDraft)
+    {
+        _autoSaveCts?.Cancel();
+        await _draftGate.WaitAsync();
+        try
+        {
+            if (deleteDraft && _isDraftSaved)
+            {
+                await draftStore.DeleteAsync(_draftId, CancellationToken.None);
+                DraftFiles.Delete(appDataPaths, _draftId);
+            }
+            _isFinished = true;
+        }
+        finally
+        {
+            _draftGate.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<Contact>> SuggestRecipientsAsync(string text)
+    {
+        try
+        {
+            _contacts ??= await contactStore.GetAllAsync(CancellationToken.None);
+        }
+        catch
+        {
+            return []; // only a convenience
+        }
+        return RecipientText.Suggest(text, _contacts);
     }
 
     public void AddFiles(IEnumerable<string> paths)
@@ -169,6 +361,12 @@ public sealed partial class ComposeViewModel(
             return;
         }
 
+        if (SplitAddresses(To).Concat(SplitAddresses(Cc)).FirstOrDefault(a => !IsAddress(a)) is { } invalid)
+        {
+            ErrorMessage = $"「{invalid}」は正しいメールアドレスではありません。";
+            return;
+        }
+
         var account = await accountStore.GetByIdAsync(_accountId, CancellationToken.None);
         if (account is null)
         {
@@ -206,6 +404,7 @@ public sealed partial class ComposeViewModel(
             foreach (var address in SplitAddresses(Cc))
                 mimeMessage.Cc.Add(MailboxAddress.Parse(address));
             mimeMessage.Subject = Subject;
+            AddThreadHeaders(mimeMessage);
             var body = Body.ReplaceLineEndings("\r\n"); // an edited TextBox separates lines with a bare CR
 
             Directory.CreateDirectory(appDataPaths.OutboxDirectory);
@@ -223,12 +422,20 @@ public sealed partial class ComposeViewModel(
                 Id = actionId,
                 AccountId = account.Id,
                 Type = OutboxActionType.SendMessage,
-                PayloadJson = JsonSerializer.Serialize(new OutboxSendPayload(emlPath)),
+                PayloadJson = JsonSerializer.Serialize(new OutboxSendPayload(emlPath, _reply?.AnswersMessageId)),
                 CreatedAt = DateTimeOffset.UtcNow,
             };
             await outboxStore.EnqueueAsync(action, CancellationToken.None);
             _ = outboxProcessor.ProcessAsync(account.Id, CancellationToken.None);
 
+            try
+            {
+                await FinishAsync(deleteDraft: true);
+            }
+            catch
+            {
+                _isFinished = true; // a leftover draft must not make the message look unsent
+            }
             IsQueued = true;
         }
         catch (Exception ex)
@@ -238,6 +445,27 @@ public sealed partial class ComposeViewModel(
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    private static bool IsAddress(string text) =>
+        MailboxAddress.TryParse(text, out var mailbox) && mailbox.Address.Contains('@');
+
+    // Lets other mail apps show the reply in the same conversation.
+    private void AddThreadHeaders(MimeMessage message)
+    {
+        if (_reply?.InReplyTo is not { Length: > 0 } inReplyTo)
+            return;
+
+        try
+        {
+            message.InReplyTo = inReplyTo;
+            foreach (var id in (_reply.References ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Append(inReplyTo).Distinct())
+                message.References.Add(id);
+        }
+        catch (ArgumentException)
+        {
+            // The original has a malformed id; the reply can do without.
         }
     }
 

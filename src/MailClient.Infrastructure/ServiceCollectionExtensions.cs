@@ -39,6 +39,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IMailSyncService, MailSyncService>();
         services.AddSingleton<IOutboxStore, OutboxRepository>();
         services.AddSingleton<IOutboxProcessor, OutboxProcessor>();
+        services.AddSingleton<IDraftStore, DraftRepository>();
+        services.AddSingleton<IContactStore, ContactRepository>();
         services.AddSingleton<ISmtpSender, SmtpSender>();
         services.AddSingleton<ISearchIndex, FtsSearchIndex>();
         services.AddSingleton<ISettingsStore, SettingsRepository>();
@@ -59,6 +61,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<MessageListViewModel>();
         services.AddTransient<ReadingPaneViewModel>();
         services.AddTransient<ComposeViewModel>();
+        services.AddSingleton<OutgoingViewModel>();
         services.AddTransient<SearchViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<RulesViewModel>();

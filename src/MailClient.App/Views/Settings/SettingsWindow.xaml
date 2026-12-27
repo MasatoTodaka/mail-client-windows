@@ -54,12 +54,24 @@
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="{x:Bind DisplayName}" FontWeight="SemiBold" />
                                 <TextBlock Text="{x:Bind EmailAddress}" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                <TextBox
+                                    Header="署名"
+                                    PlaceholderText="新しいメールや返信に自動で入ります"
+                                    Text="{x:Bind Signature}"
+                                    Tag="{x:Bind}"
+                                    TextChanged="OnSignatureTextChanged"
+                                    AcceptsReturn="True"
+                                    TextWrapping="Wrap"
+                                    MaxHeight="140"
+                                    ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                    Margin="0,8,0,0" />
                             </StackPanel>
                             <Button
                                 Grid.Column="1"
                                 Click="OnDeleteAccountClick"
                                 Tag="{x:Bind}"
                                 ToolTipService.ToolTip="削除"
+                                VerticalAlignment="Top"
                                 AutomationProperties.Name="削除">
                                 <FontIcon Glyph="&#xE74D;" />
                             </Button>

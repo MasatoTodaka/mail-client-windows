@@ -197,7 +197,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
     // broke "既読にする" after the previous fix). _lastAppliedState is a separate snapshot that
     // only this method ever writes, so it still reflects what was actually shown last time.
     //
-    // IsRead/IsFlagged are excluded from that snapshot and handled separately (just below): they're
+    // IsRead/IsFlagged (and IsAnswered, the same way) are excluded from that snapshot and handled separately (just below): they're
     // the two fields MessageActionService mutates in place and MailMessage now raises
     // PropertyChanged for, and MessageListView binds Mode=OneWay, so propagating them onto the
     // existing row's setter is enough to update just the unread dot / flag icon — no need to
@@ -231,6 +231,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
                 var existing = Messages[i];
                 existing.IsRead = message.IsRead;
                 existing.IsFlagged = message.IsFlagged;
+                existing.IsAnswered = message.IsAnswered;
                 existing.Snippet = message.Snippet;
 
                 var newState = DisplayState.From(message);
@@ -280,13 +281,12 @@ public sealed partial class MessageListViewModel : ViewModelBase
         string FromDisplay,
         string FromAddress,
         DateTimeOffset Date,
-        bool IsAnswered,
         bool IsDraft,
         bool HasAttachments)
     {
         public static DisplayState From(MailMessage m) => new(
             m.Uid, m.FolderId, m.Subject, m.FromDisplay, m.FromAddress, m.Date,
-            m.IsAnswered, m.IsDraft, m.HasAttachments);
+            m.IsDraft, m.HasAttachments);
     }
 
     // Fire-and-forget: makes sure every unique sender domain on the page has its logo cached
