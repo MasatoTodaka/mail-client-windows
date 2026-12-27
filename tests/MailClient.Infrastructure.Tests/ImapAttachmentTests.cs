@@ -110,15 +110,20 @@ public sealed class ImapAttachmentTests
     }
 
     [Fact]
-    public async Task ListUids_IsOnlyTrustedWhenItMatchesTheMessageCount()
+    public async Task ListStates_IsOnlyTrustedWhenItMatchesTheMessageCount()
     {
         using (var server = new ScriptedImapServer("id@x"))
         using (var client = await server.ConnectAsync())
-            Assert.Equal([7u], await client.ListUidsAsync("INBOX", default));
+            Assert.Equal(
+                new Dictionary<uint, ServerMessageState> { [7] = new(IsRead: true, IsFlagged: false) },
+                await client.ListStatesAsync("INBOX", default));
 
-        using (var server = new ScriptedImapServer("id@x") { AllUids = "" })
-        using (var client = await server.ConnectAsync())
-            Assert.Null(await client.ListUidsAsync("INBOX", default));
+        foreach (var cutOff in new[] { "SEEN", "UNFLAGGED" })
+        {
+            using var server = new ScriptedImapServer("id@x") { CutOffSearch = cutOff };
+            using var client = await server.ConnectAsync();
+            Assert.Null(await client.ListStatesAsync("INBOX", default));
+        }
     }
 
     [Fact]
@@ -141,7 +146,7 @@ public sealed class ImapAttachmentTests
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly string _messageId;
-        public string AllUids { get; init; } = " 7";
+        public string? CutOffSearch { get; init; } // answered as if nothing matched
 
         public ScriptedImapServer(string messageId)
         {
@@ -185,8 +190,9 @@ public sealed class ImapAttachmentTests
                 else if (command.Contains("BODYSTRUCTURE"))
                     await writer.WriteLineAsync(
                         $"* 1 FETCH (UID 7 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\") BODYSTRUCTURE ({Structure} \"mixed\" (\"boundary\" \"m\") NIL NIL NIL))");
-                else if (command.StartsWith("UID SEARCH") && command.EndsWith(" ALL"))
-                    await writer.WriteLineAsync("* SEARCH" + AllUids);
+                else if (command.StartsWith("UID SEARCH") && command.Split(' ')[^1] is "SEEN" or "UNSEEN" or "FLAGGED" or "UNFLAGGED")
+                    await writer.WriteLineAsync(
+                        command.Split(' ')[^1] is "SEEN" or "UNFLAGGED" && !command.EndsWith(" " + CutOffSearch) ? "* SEARCH 7" : "* SEARCH");
                 else if (command.StartsWith("UID SEARCH"))
                     await writer.WriteLineAsync(command.Contains("moved@x") ? "* SEARCH 8 9" : "* SEARCH");
                 else if (command.StartsWith("UID FETCH 8")) // 8 only contains the id searched for

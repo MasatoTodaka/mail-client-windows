@@ -280,6 +280,65 @@ public sealed class MovedMessageTests : IAsyncLifetime
         Assert.False((await LocalAsync("target")).IsFlagged);
     }
 
+    // "target" is the oldest message in the inbox, too far back for its header to be fetched again.
+    private async Task PushTargetOutOfTheRecentHeadersAsync()
+    {
+        for (var i = 0; i < 60; i++)
+            _server.Add("INBOX", $"newer-{i}", seen: true);
+        await _sync.SyncFolderAsync(_inbox.Id, SyncDepth.RecentOnly, default);
+    }
+
+    [Fact]
+    public async Task ReadAndFlaggedElsewhere_ShowsOnOlderMessagesToo_BothWays()
+    {
+        await PushTargetOutOfTheRecentHeadersAsync();
+        var entry = _server.Find("INBOX", "target");
+
+        foreach (var on in new[] { true, false })
+        {
+            (entry.Seen, entry.Flagged) = (on, on);
+            await _sync.SyncFolderAsync(_inbox.Id, SyncDepth.RecentOnly, default);
+
+            var local = await LocalAsync("target");
+            Assert.Equal((on, on), (local.IsRead, local.IsFlagged));
+            Assert.Equal(on ? 0 : 1, (await _folders.GetByIdAsync(_inbox.Id, default))!.UnreadCount);
+        }
+    }
+
+    [Fact]
+    public async Task OlderMessageChangedHere_IsNotResetBySyncing()
+    {
+        await PushTargetOutOfTheRecentHeadersAsync();
+
+        // Still queued.
+        _server.Online = false;
+        await _actions.SetReadAsync(await LocalAsync("target"), true, default);
+        await SettleAsync();
+        _server.Online = true;
+        await _sync.SyncFolderAsync(_inbox.Id, SyncDepth.RecentOnly, default);
+        Assert.True((await LocalAsync("target")).IsRead);
+        await SettleAsync();
+
+        // Changed and delivered after the sync has read the old state from the server.
+        _server.StatesListed = async () =>
+        {
+            await _actions.ToggleFlagAsync(await LocalAsync("target"), default);
+            await SettleAsync();
+        };
+        await _sync.SyncFolderAsync(_inbox.Id, SyncDepth.RecentOnly, default);
+        Assert.True((await LocalAsync("target")).IsFlagged);
+    }
+
+    [Fact]
+    public async Task AnIncompleteAnswer_ChangesNoStates()
+    {
+        await PushTargetOutOfTheRecentHeadersAsync();
+        _server.ListsUids = false;
+        _server.Find("INBOX", "target").Flagged = true;
+        await _sync.SyncFolderAsync(_inbox.Id, SyncDepth.RecentOnly, default);
+        Assert.False((await LocalAsync("target")).IsFlagged);
+    }
+
     // SEARCH and EXISTS disagreeing means the list can't be trusted to be complete.
     [Fact]
     public async Task AnIncompleteAnswer_DeletesNothing()
@@ -374,6 +433,7 @@ public sealed class MovedMessageTests : IAsyncLifetime
         private readonly Dictionary<string, uint> _nextUid = [];
 
         public Func<Task>? HeadersFetched { get; set; }
+        public Func<Task>? StatesListed { get; set; }
         public bool ListsUids { get; set; } = true;
         public Guid AccountId { get; set; }
         public bool Online { get; set; } = true;
@@ -417,9 +477,8 @@ public sealed class MovedMessageTests : IAsyncLifetime
                     var requested = (IReadOnlyCollection<uint>)args[1]!;
                     return Task.FromResult<IReadOnlyList<MailMessage>>(
                         _folders[(string)args[0]!].Where(e => requested.Contains(e.Uid)).Select(ToHeader).ToList());
-                case "ListUidsAsync":
-                    return Task.FromResult<IReadOnlyCollection<uint>?>(
-                        ListsUids ? _folders[(string)args[0]!].Select(e => e.Uid).ToList() : null);
+                case "ListStatesAsync":
+                    return ListStatesAsync((string)args[0]!);
                 case "FetchBodyAsync":
                     return ByUid((uint)args[1]!) is { } opened
                         ? Task.FromResult(new MessageBody($"body of {opened.MessageId}", null, new Dictionary<string, byte[]>()))
@@ -444,6 +503,14 @@ public sealed class MovedMessageTests : IAsyncLifetime
                     return method.ReturnType == typeof(Task) ? Task.CompletedTask : null;
             }
         });
+
+        private async Task<IReadOnlyDictionary<uint, ServerMessageState>?> ListStatesAsync(string folder)
+        {
+            var states = ListsUids ? _folders[folder].ToDictionary(e => e.Uid, e => new ServerMessageState(e.Seen, e.Flagged)) : null;
+            if (StatesListed is not null)
+                await StatesListed();
+            return states;
+        }
 
         private async Task<IReadOnlyList<MailMessage>> AfterHookAsync(IReadOnlyList<MailMessage> headers)
         {

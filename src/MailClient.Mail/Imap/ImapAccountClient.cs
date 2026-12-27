@@ -165,14 +165,29 @@ public sealed class ImapAccountClient : IImapAccountClient
         return summaries.Select(MapSummary).ToList();
     }
 
-    public async Task<IReadOnlyCollection<uint>?> ListUidsAsync(string imapFullName, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<uint, ServerMessageState>?> ListStatesAsync(string imapFullName, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
         if (!folder.IsOpen)
             await folder.OpenAsync(FolderAccess.ReadOnly, ct);
 
-        var uids = (await folder.SearchAsync(SearchQuery.All, ct)).Select(uid => uid.Id).ToHashSet();
-        return uids.Count == folder.Count ? uids : null;
+        // Searches rather than FETCH FLAGS: the answer is a list of UIDs instead of a line for
+        // every message, and this runs on every sync. Each state is asked for both ways, so that a
+        // cut-off answer (or a change in between) shows.
+        async Task<HashSet<uint>> SearchAsync(SearchQuery query) =>
+            (await folder.SearchAsync(query, ct)).Select(uid => uid.Id).ToHashSet();
+
+        var read = await SearchAsync(SearchQuery.Seen);
+        var unread = await SearchAsync(SearchQuery.NotSeen);
+        var flagged = await SearchAsync(SearchQuery.Flagged);
+        var unflagged = await SearchAsync(SearchQuery.NotFlagged);
+
+        var all = read.Union(unread).ToHashSet();
+        if (all.Count != folder.Count || read.Count + unread.Count != all.Count
+            || flagged.Count + unflagged.Count != all.Count || !all.SetEquals(flagged.Union(unflagged)))
+            return null;
+
+        return all.ToDictionary(uid => uid, uid => new ServerMessageState(read.Contains(uid), flagged.Contains(uid)));
     }
 
     public async Task<uint?> FindUidAsync(string imapFullName, MailMessage message, CancellationToken ct)
