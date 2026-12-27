@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Security.Cryptography;
+using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MailClient.Core;
@@ -25,7 +27,13 @@ public sealed partial class ReadingPaneViewModel(
     MessageActionService messageActions,
     ISenderLogoService senderLogoService) : ViewModelBase
 {
+    // Embedded pictures are given URLs on this made-up host (.invalid never resolves), which the
+    // view answers from GetInlineImagePathAsync. Inlining them as data: URLs instead would run
+    // into NavigateToString's 2 MB limit.
+    public const string InlineImageBaseUrl = "https://inline-image.invalid/";
+
     private string? _rawHtml;
+    private Task? _inlineImages;
 
     public Task<string?> GetSenderLogoPathAsync(string emailAddress) =>
         senderLogoService.GetLogoPathAsync(emailAddress, CancellationToken.None);
@@ -67,6 +75,7 @@ public sealed partial class ReadingPaneViewModel(
         HasBlockedRemoteImages = false;
         RemoteImagesAllowed = false;
         _rawHtml = null;
+        _inlineImages = null;
         ShowAttachments([]);
         IsBusy = true;
         try
@@ -154,12 +163,75 @@ public sealed partial class ReadingPaneViewModel(
 
     private void ApplyHtmlRendering()
     {
-        if (_rawHtml is null)
+        if (_rawHtml is null || SelectedMessage is not { } message)
             return;
 
-        var (sanitized, blockedAny) = HtmlSanitizer.Sanitize(_rawHtml, RemoteImagesAllowed);
+        var contentIds = new HashSet<string>();
+        var (sanitized, blockedAny) = HtmlSanitizer.Sanitize(_rawHtml, RemoteImagesAllowed, contentId =>
+        {
+            contentIds.Add(contentId);
+            return $"{InlineImageBaseUrl}{message.Id:N}/{InlineImageFileName(contentId)}";
+        });
+
+        // Not awaited: the body shows right away, and each picture appears once it's there.
+        if (contentIds.Count > 0)
+            _inlineImages ??= DownloadInlineImagesAsync(message, contentIds);
+
         HtmlBody = sanitized;
         HasBlockedRemoteImages = blockedAny && !RemoteImagesAllowed;
+    }
+
+    // Content ids are chosen by the sender, so they never become file names themselves.
+    private static string InlineImageFileName(string contentId) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(contentId)));
+
+    // Local file behind one of the InlineImageBaseUrl URLs in HtmlBody, waiting for the download
+    // if it's still running. null = there is no such picture.
+    public async Task<string?> GetInlineImagePathAsync(string url)
+    {
+        if (!url.StartsWith(InlineImageBaseUrl, StringComparison.OrdinalIgnoreCase)
+            || url[InlineImageBaseUrl.Length..].Split('/') is not [var id, var fileName]
+            || !Guid.TryParseExact(id, "N", out var messageId)
+            || !fileName.All(char.IsAsciiHexDigit))
+            return null;
+
+        if (_inlineImages is { } download)
+            await download;
+
+        var file = new FileInfo(Path.Combine(appDataPaths.InlineImagesDirectory(messageId), fileName));
+        return file is { Exists: true, Length: > 0 } ? file.FullName : null;
+    }
+
+    private async Task DownloadInlineImagesAsync(MailMessage message, IEnumerable<string> contentIds)
+    {
+        try
+        {
+            var directory = appDataPaths.InlineImagesDirectory(message.Id);
+            var missing = contentIds.Where(id => !File.Exists(Path.Combine(directory, InlineImageFileName(id)))).ToList();
+            if (missing.Count == 0)
+                return;
+
+            using var client = imapClientFactory();
+            var imapFullName = await ConnectForAsync(client, message);
+            var images = await client.FetchInlineImagesAsync(imapFullName, message, missing, CancellationToken.None);
+            await client.DisconnectAsync();
+
+            Directory.CreateDirectory(directory);
+            foreach (var contentId in missing)
+            {
+                // An empty file records that the message has no such part, so it isn't looked up
+                // again every time. Moved into place so a crash can't leave a truncated picture.
+                var path = Path.Combine(directory, InlineImageFileName(contentId));
+                var partialPath = $"{path}.{Guid.NewGuid():N}.part";
+                await File.WriteAllBytesAsync(partialPath, images.GetValueOrDefault(contentId) ?? []);
+                File.Move(partialPath, path, overwrite: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(SelectedMessage, message))
+                ErrorMessage = $"本文の画像を取得できませんでした: {ex.Message}";
+        }
     }
 
     private static async Task<(string? Text, string? Html)> ReadCachedBodyAsync(MailMessage message)

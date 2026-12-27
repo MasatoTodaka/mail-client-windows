@@ -101,7 +101,32 @@ public sealed partial class ReadingPaneView : UserControl
         // despite DefaultBackgroundColor, while mail that sets no colors keeps its black text.
         webView.CoreWebView2.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Light;
         webView.CoreWebView2.ProcessFailed += OnWebViewProcessFailed;
+        webView.CoreWebView2.AddWebResourceRequestedFilter(
+            ReadingPaneViewModel.InlineImageBaseUrl + "*", CoreWebView2WebResourceContext.Image);
+        webView.CoreWebView2.WebResourceRequested += OnInlineImageRequested;
         return webView;
+    }
+
+    // Serves the pictures embedded in the message (cid:) from the local cache.
+    private async void OnInlineImageRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
+    {
+        var deferral = args.GetDeferral();
+        try
+        {
+            var path = await ViewModel.GetInlineImagePathAsync(args.Request.Uri);
+            var content = path is null ? null : new MemoryStream(await File.ReadAllBytesAsync(path)).AsRandomAccessStream();
+            args.Response = content is null
+                ? sender.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
+                : sender.Environment.CreateWebResourceResponse(content, 200, "OK", "Cache-Control: no-store");
+        }
+        catch (Exception ex)
+        {
+            LogWebViewEvent($"Inline image failed: {ex}");
+        }
+        finally
+        {
+            deferral.Complete();
+        }
     }
 
     private async Task DiscardWebViewAsync()

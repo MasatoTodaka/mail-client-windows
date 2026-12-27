@@ -9,6 +9,10 @@ public sealed class AppDataPaths(string rootDirectory)
     public string RootDirectory { get; } = rootDirectory;
     public string DatabasePath => Path.Combine(RootDirectory, "mailclient.db");
     public string BodiesDirectory => Path.Combine(RootDirectory, "Bodies");
+
+    // Pictures embedded in a message's HTML (cid:), one directory per message next to its body.
+    public string InlineImagesDirectory(Guid messageId) => Path.Combine(BodiesDirectory, messageId.ToString("N"));
+
     public string OutboxDirectory => Path.Combine(RootDirectory, "Outbox");
     public string LogosDirectory => Path.Combine(RootDirectory, "Logos");
 

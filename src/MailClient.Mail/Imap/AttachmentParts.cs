@@ -20,6 +20,16 @@ internal static class AttachmentParts
         return part is BodyPartBasic basic && IsAttachment(basic, insideRelated) ? [basic] : [];
     }
 
+    // Any type, not just image/*: some senders label embedded pictures application/octet-stream.
+    public static BodyPartBasic? FindByContentId(BodyPart? body, string contentId) => body switch
+    {
+        BodyPartMultipart multipart => multipart.BodyParts
+            .Select(child => FindByContentId(child, contentId)).FirstOrDefault(found => found is not null),
+        BodyPartBasic basic when string.Equals(
+            basic.ContentId?.Trim().Trim('<', '>'), contentId, StringComparison.OrdinalIgnoreCase) => basic,
+        _ => null,
+    };
+
     private static bool IsAttachment(BodyPartBasic part, bool insideRelated)
     {
         if (part.IsAttachment)
