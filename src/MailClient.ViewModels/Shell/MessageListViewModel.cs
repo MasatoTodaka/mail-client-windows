@@ -25,6 +25,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
     private readonly MessageActionService _messageActions;
     private readonly ISenderLogoService _senderLogoService;
     private MailFolder? _currentFolder;
+    private DateTimeOffset _lastCatchUp; // of _currentFolder
 
     // Snapshot of each row's displayed fields as of the last ApplyMessages pass, keyed by message
     // Id — see the comment on ApplyMessages for why this can't just compare against the live
@@ -75,7 +76,10 @@ public sealed partial class MessageListViewModel : ViewModelBase
             // sync from IMAP directly; they just reflect locally-known messages.
             var isFirstView = folder.LastSyncedAt is null;
             if (!IsVirtualFolder(folder) && isFirstView)
+            {
+                _lastCatchUp = DateTimeOffset.UtcNow;
                 await _syncService.SyncFolderAsync(folder.Id, SyncDepth.RecentOnly, CancellationToken.None);
+            }
 
             var messages = await LoadPageAsync(folder);
             ApplyMessages(messages);
@@ -98,8 +102,16 @@ public sealed partial class MessageListViewModel : ViewModelBase
         }
     }
 
+    // For coming back to the window: only the inbox is watched live, and not every server reports
+    // read/flagged changes even there.
+    public Task CatchUpIfOlderThanAsync(TimeSpan age) =>
+        _currentFolder is { } folder && !IsVirtualFolder(folder) && DateTimeOffset.UtcNow - _lastCatchUp >= age
+            ? CatchUpAsync(folder)
+            : Task.CompletedTask;
+
     private async Task CatchUpAsync(MailFolder folder)
     {
+        _lastCatchUp = DateTimeOffset.UtcNow;
         try
         {
             await _syncService.SyncFolderAsync(folder.Id, SyncDepth.RecentOnly, CancellationToken.None);

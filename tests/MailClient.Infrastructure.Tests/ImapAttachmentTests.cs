@@ -126,6 +126,45 @@ public sealed class ImapAttachmentTests
         }
     }
 
+    // STORE FLAGS would replace all of them, i.e. drop "answered" along the way.
+    [Fact]
+    public async Task SetFlags_OnlyTouchesTheFlagsGiven()
+    {
+        using var server = new ScriptedImapServer("id@x");
+        using var client = await server.ConnectAsync();
+        await client.SetFlagsAsync("INBOX", 7, isRead: true, isFlagged: null, default);
+        await client.SetFlagsAsync("INBOX", 7, isRead: null, isFlagged: false, default);
+
+        Assert.Equal(
+            [@"UID STORE 7 +FLAGS.SILENT (\Seen)", @"UID STORE 7 -FLAGS.SILENT (\Flagged)"],
+            server.Commands.Where(c => c.Contains("STORE")));
+    }
+
+    [Fact]
+    public async Task ListMessageIds_IsOnlyTrustedWhenItMatchesTheMessageCount()
+    {
+        using (var server = new ScriptedImapServer("id@x"))
+        using (var client = await server.ConnectAsync())
+            Assert.Equal(new Dictionary<uint, string?> { [7] = "id@x" }, await client.ListMessageIdsAsync("INBOX", default));
+
+        using (var server = new ScriptedImapServer("id@x") { Exists = 2 })
+        using (var client = await server.ConnectAsync())
+            Assert.Null(await client.ListMessageIdsAsync("INBOX", default));
+    }
+
+    [Theory]
+    [InlineData(@"* 1 FETCH (FLAGS (\Seen))")] // read on another device
+    [InlineData("* 2 EXISTS")]
+    public async Task Watcher_ReportsLiveChanges(string update)
+    {
+        using var server = new ScriptedImapServer("id@x") { LiveUpdate = update };
+        await using var watcher = new ImapIdleWatcher();
+        var changed = new TaskCompletionSource();
+        watcher.FolderChanged += (_, _) => changed.TrySetResult();
+        await watcher.StartAsync(server.Account, "p", "INBOX", default);
+        await changed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
     [Fact]
     public async Task Move_WorksAfterALookup_AndReturnsTheNewUid()
     {
@@ -146,6 +185,9 @@ public sealed class ImapAttachmentTests
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly string _messageId;
+        public int Exists { get; init; } = 1;
+        public string? LiveUpdate { get; init; } // sent as soon as the client idles
+        public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
         public string? CutOffSearch { get; init; } // answered as if nothing matched
 
         public ScriptedImapServer(string messageId)
@@ -158,15 +200,17 @@ public sealed class ImapAttachmentTests
         public async Task<ImapAccountClient> ConnectAsync()
         {
             var client = new ImapAccountClient();
-            await client.ConnectAsync(new Account
+            await client.ConnectAsync(Account, "p", new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token);
+            return client;
+        }
+
+        public Account Account => new()
             {
                 Id = Guid.NewGuid(), DisplayName = "t", EmailAddress = "t@x",
                 ImapHost = "127.0.0.1", ImapPort = ((IPEndPoint)_listener.LocalEndpoint).Port,
                 ImapSecurity = SecurityMode.None, ImapUsername = "t",
                 SmtpHost = "x", SmtpPort = 25, SmtpSecurity = SecurityMode.None, SmtpUsername = "t",
-            }, "p", new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token);
-            return client;
-        }
+            };
 
         public void Dispose() => _listener.Stop();
 
@@ -175,18 +219,24 @@ public sealed class ImapAttachmentTests
             using var tcp = await _listener.AcceptTcpClientAsync();
             using var reader = new StreamReader(tcp.GetStream(), Encoding.ASCII);
             using var writer = new StreamWriter(tcp.GetStream(), new ASCIIEncoding()) { AutoFlush = true, NewLine = "\r\n" };
-            await writer.WriteLineAsync("* OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS] ready");
+            await writer.WriteLineAsync($"* OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS{(LiveUpdate is null ? "" : " IDLE")}] ready");
 
             while (await reader.ReadLineAsync() is { } line)
             {
                 var tag = line.Split(' ')[0];
                 var command = line[(tag.Length + 1)..];
+                Commands.Enqueue(command);
+                if (command == "IDLE")
+                {
+                    await writer.WriteLineAsync($"+ idling\r\n{LiveUpdate}");
+                    await reader.ReadLineAsync(); // DONE
+                }
                 if (command.StartsWith("CAPABILITY"))
-                    await writer.WriteLineAsync("* CAPABILITY IMAP4rev1 MOVE UIDPLUS");
+                    await writer.WriteLineAsync($"* CAPABILITY IMAP4rev1 MOVE UIDPLUS{(LiveUpdate is null ? "" : " IDLE")}");
                 else if (command.StartsWith("LIST"))
                     await writer.WriteLineAsync(command.Contains("INBOX") ? "* LIST () \"/\" INBOX" : command.Contains("Archive") ? "* LIST () \"/\" Archive" : "* LIST (\\Noselect) \"/\" \"\"");
                 else if (command.StartsWith("EXAMINE") || command.StartsWith("SELECT"))
-                    await writer.WriteLineAsync("* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* FLAGS (\\Seen)");
+                    await writer.WriteLineAsync($"* {Exists} EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* FLAGS (\\Seen)");
                 else if (command.Contains("BODYSTRUCTURE"))
                     await writer.WriteLineAsync(
                         $"* 1 FETCH (UID 7 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\") BODYSTRUCTURE ({Structure} \"mixed\" (\"boundary\" \"m\") NIL NIL NIL))");
@@ -199,6 +249,9 @@ public sealed class ImapAttachmentTests
                     await writer.WriteLineAsync(
                         "* 2 FETCH (UID 8 RFC822.SIZE 1 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<re-moved@x>\"))\r\n" +
                         "* 3 FETCH (UID 9 RFC822.SIZE 1 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<moved@x>\"))");
+                else if (command.StartsWith("FETCH 1:*") && command.Contains("ENVELOPE"))
+                    await writer.WriteLineAsync(
+                        $"* 1 FETCH (UID 7 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\"))");
                 else if (command.StartsWith("UID FETCH 7") && command.Contains("ENVELOPE"))
                     await writer.WriteLineAsync(
                         $"* 1 FETCH (UID 7 RFC822.SIZE 1 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\"))");

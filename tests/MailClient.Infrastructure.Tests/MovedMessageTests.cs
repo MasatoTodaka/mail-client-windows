@@ -339,6 +339,79 @@ public sealed class MovedMessageTests : IAsyncLifetime
         Assert.False((await LocalAsync("target")).IsFlagged);
     }
 
+    // Marking a message read must not undo a flag set elsewhere that this PC hasn't heard of yet.
+    [Fact]
+    public async Task ChangingOneState_LeavesTheOtherAloneOnTheServer()
+    {
+        _server.Find("INBOX", "target").Flagged = true;
+        await _actions.SetReadAsync(await LocalAsync("target"), true, default);
+        await SettleAsync();
+
+        var entry = _server.Find("INBOX", "target");
+        Assert.Equal((true, true), (entry.Seen, entry.Flagged));
+    }
+
+    // An outdated UID may meanwhile belong to another message, far too old to be fetched again.
+    [Fact]
+    public async Task OutdatedUidOfAnEarlierVersion_IsCorrected_AndTheWrongBodyForgotten()
+    {
+        await PushTargetOutOfTheRecentHeadersAsync();
+        await _readingPane.LoadAsync(await LocalAsync("target"));
+        await SettleAsync();
+        var target = await LocalAsync("target");
+        await ExecuteAsync("UPDATE messages SET uid = 1000 WHERE message_id = 'newer-0'");
+        await ExecuteAsync("UPDATE messages SET uid = 2 WHERE message_id = 'target'");
+        await ExecuteAsync("UPDATE messages SET uid = 1 WHERE message_id = 'newer-0'");
+        await ExecuteAsync($"UPDATE folders SET uid_validity = 0 WHERE id = '{_inbox.Id}'"); // what the upgrade does
+
+        await _sync.SyncFolderAsync(_inbox.Id, SyncDepth.RecentOnly, default);
+
+        var corrected = await LocalAsync("target");
+        Assert.Equal((target.Id, 1u, false), (corrected.Id, corrected.Uid, corrected.IsBodyDownloaded));
+        Assert.Equal(2u, (await LocalAsync("newer-0")).Uid);
+        Assert.Equal(61, (await LocalIdsAsync(_inbox)).Count());
+    }
+
+    // The server has renumbered the folder: every UID known here is void.
+    [Fact]
+    public async Task NewUidValidity_RematchesTheMessages_WithoutAnnouncingThemAgain()
+    {
+        await PushTargetOutOfTheRecentHeadersAsync();
+        await _readingPane.LoadAsync(await LocalAsync("target"));
+        await SettleAsync();
+        var target = await LocalAsync("target");
+        var arrived = new List<string?>();
+        _sync.MessageArrived += (_, e) => arrived.Add(e.Message.MessageId);
+
+        _server.Remove("INBOX", "newer-5");
+        _server.Renumber("INBOX");
+        _server.Add("INBOX", "brand-new");
+        await _sync.SyncFolderAsync(_inbox.Id, SyncDepth.RecentOnly, default);
+
+        var after = await LocalAsync("target");
+        Assert.Equal((target.Id, _server.Find("INBOX", "target").Uid, true), (after.Id, after.Uid, after.IsBodyDownloaded));
+        Assert.Equal(_server.Ids("INBOX"), await LocalIdsAsync(_inbox));
+        foreach (var id in _server.Ids("INBOX"))
+            Assert.Equal(_server.Find("INBOX", id).Uid, (await LocalAsync(id)).Uid);
+        Assert.Equal(["brand-new"], arrived);
+    }
+
+    [Fact]
+    public async Task ReturningToTheWindow_CatchesUpWithTheFolderShown()
+    {
+        var list = new MessageListViewModel(
+            _messages, _folders, _sync, new ImmediateDispatcher(), _actions, Stub.Of<ISenderLogoService>((method, _) =>
+                method.ReturnType == typeof(bool) ? true : Task.FromResult<string?>(null)));
+        await list.LoadAsync((await _folders.GetByIdAsync(_archive.Id, default))!);
+        await WaitUntilAsync(() => list.Messages.Count == 1);
+        _server.Find("Archive", "other-archive").Seen = true;
+
+        await list.CatchUpIfOlderThanAsync(TimeSpan.FromHours(1));
+        Assert.False(list.Messages[0].IsRead);
+        await list.CatchUpIfOlderThanAsync(TimeSpan.Zero);
+        await WaitUntilAsync(() => list.Messages[0].IsRead);
+    }
+
     // SEARCH and EXISTS disagreeing means the list can't be trusted to be complete.
     [Fact]
     public async Task AnIncompleteAnswer_DeletesNothing()
@@ -433,6 +506,7 @@ public sealed class MovedMessageTests : IAsyncLifetime
         private readonly Dictionary<string, uint> _nextUid = [];
 
         public Func<Task>? HeadersFetched { get; set; }
+        public uint UidValidity { get; private set; } = 1;
         public Func<Task>? StatesListed { get; set; }
         public bool ListsUids { get; set; } = true;
         public Guid AccountId { get; set; }
@@ -453,6 +527,14 @@ public sealed class MovedMessageTests : IAsyncLifetime
 
         public void Remove(string folder, string messageId) => _folders[folder].Remove(Find(folder, messageId));
 
+        // Hands out new UIDs in reverse order, so that they overlap with the old ones.
+        public void Renumber(string folder)
+        {
+            UidValidity++;
+            _folders[folder] = _folders[folder].AsEnumerable().Reverse().Select((e, i) => e with { Uid = (uint)i + 1 }).ToList();
+            _nextUid[folder] = (uint)_folders[folder].Count;
+        }
+
         public uint Move(string from, string messageId, string to)
         {
             var entry = Find(from, messageId);
@@ -468,7 +550,7 @@ public sealed class MovedMessageTests : IAsyncLifetime
                 case "ConnectAsync":
                     return Online ? Task.CompletedTask : Task.FromException(new IOException("offline"));
                 case "SelectFolderAsync":
-                    return Task.FromResult((1u, _nextUid[(string)args[0]!] + 1));
+                    return Task.FromResult((UidValidity, _nextUid[(string)args[0]!] + 1));
                 case "FetchHeadersAsync":
                     return AfterHookAsync(
                         _folders[(string)args[0]!].Where(e => e.Uid >= (uint)args[1]! && e.Uid <= ((uint?)args[2] ?? uint.MaxValue))
@@ -477,6 +559,9 @@ public sealed class MovedMessageTests : IAsyncLifetime
                     var requested = (IReadOnlyCollection<uint>)args[1]!;
                     return Task.FromResult<IReadOnlyList<MailMessage>>(
                         _folders[(string)args[0]!].Where(e => requested.Contains(e.Uid)).Select(ToHeader).ToList());
+                case "ListMessageIdsAsync":
+                    return Task.FromResult<IReadOnlyDictionary<uint, string?>?>(
+                        _folders[(string)args[0]!].ToDictionary(e => e.Uid, e => (string?)e.MessageId));
                 case "ListStatesAsync":
                     return ListStatesAsync((string)args[0]!);
                 case "FetchBodyAsync":
@@ -492,7 +577,7 @@ public sealed class MovedMessageTests : IAsyncLifetime
                             : _folders[(string)args[0]!].LastOrDefault(e => e.MessageId == wanted.MessageId))?.Uid);
                 case "SetFlagsAsync":
                     if (ByUid((uint)args[1]!) is { } changed)
-                        (changed.Seen, changed.Flagged) = ((bool)args[2]!, (bool)args[3]!);
+                        (changed.Seen, changed.Flagged) = ((bool?)args[2] ?? changed.Seen, (bool?)args[3] ?? changed.Flagged);
                     return Task.CompletedTask;
                 case "MoveAsync":
                     // Like a real server, silently does nothing for a UID that doesn't exist.

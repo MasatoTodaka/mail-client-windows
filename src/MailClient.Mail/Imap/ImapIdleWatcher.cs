@@ -20,6 +20,8 @@ public sealed class ImapIdleWatcher : IAsyncDisposable
     // silently drop the idle TCP session and that a dead connection is noticed within minutes.
     private static readonly TimeSpan IdleReissueInterval = TimeSpan.FromMinutes(4);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(2);
+    // Marking many messages read reports each of them, and so does every change made on this PC.
+    private static readonly TimeSpan FlagChangeDelay = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan[] ReconnectDelays =
     [
         TimeSpan.FromSeconds(2),
@@ -38,7 +40,7 @@ public sealed class ImapIdleWatcher : IAsyncDisposable
     private Task? _loopTask;
 
     // Raised (off the IDLE/poll loop's own thread) whenever the watched folder's message count
-    // has changed, or after a reconnect. Callers are expected to re-sync the folder to find out
+    // or a message's read/flagged state has changed, or after a reconnect. Callers are expected to re-sync the folder to find out
     // what actually arrived.
     public event EventHandler? FolderChanged;
 
@@ -85,6 +87,23 @@ public sealed class ImapIdleWatcher : IAsyncDisposable
     {
         void OnCountChanged(object? sender, EventArgs e) => FolderChanged?.Invoke(this, EventArgs.Empty);
 
+        var flagChangePending = 0;
+        async void OnFlagsChanged(object? sender, MessageFlagsChangedEventArgs e)
+        {
+            if (Interlocked.Exchange(ref flagChangePending, 1) != 0)
+                return;
+            try
+            {
+                await Task.Delay(FlagChangeDelay, stopToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            Volatile.Write(ref flagChangePending, 0); // before the sync, so that none is missed
+            FolderChanged?.Invoke(this, EventArgs.Empty);
+        }
+
         while (!stopToken.IsCancellationRequested)
         {
             // MailKit raises CountChanged synchronously as soon as it processes the server's
@@ -92,6 +111,7 @@ public sealed class ImapIdleWatcher : IAsyncDisposable
             // FolderChanged from there (rather than after IdleAsync returns) is what gets new
             // mail reflected within seconds instead of only at the next IDLE reissue.
             folder.CountChanged += OnCountChanged;
+            folder.MessageFlagsChanged += OnFlagsChanged;
             try
             {
                 if (_client.Capabilities.HasFlag(ImapCapabilities.Idle))
@@ -110,6 +130,7 @@ public sealed class ImapIdleWatcher : IAsyncDisposable
             finally
             {
                 folder.CountChanged -= OnCountChanged;
+                folder.MessageFlagsChanged -= OnFlagsChanged;
             }
 
             var reconnected = await ReconnectAsync(stopToken);

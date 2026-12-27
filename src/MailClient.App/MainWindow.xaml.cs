@@ -44,7 +44,10 @@ public sealed partial class MainWindow : Window
             // Coming back (notably from the tray after hours hidden) is when a dead or blanked
             // message body would be noticed -- verify it and repair it if needed.
             if (IsWindowActive)
+            {
+                _ = MessageList.ViewModel.CatchUpIfOlderThanAsync(TimeSpan.FromMinutes(1));
                 await ReadingPane.EnsureBodyRenderedAsync();
+            }
         };
 
         // Sender-logo sizing needs the display scale; keep it current across monitor/DPI changes.
