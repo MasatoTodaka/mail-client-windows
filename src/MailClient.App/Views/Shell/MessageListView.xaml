@@ -54,6 +54,8 @@
                 <ProgressRing Grid.Column="1" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Width="18" Height="18" VerticalAlignment="Center" />
             </Grid>
             <AutoSuggestBox
+                x:Name="SearchBox"
+                ToolTipService.ToolTip="Ctrl+F"
                 PlaceholderText="すべてのフォルダを検索"
                 QueryIcon="Find"
                 CornerRadius="12"
@@ -75,7 +77,8 @@
             Grid.Row="1"
             ItemsSource="{x:Bind ViewModel.Messages}"
             ItemContainerStyle="{StaticResource MessageCardStyle}"
-            SelectionMode="Single"
+            x:Name="MessagesList"
+            SelectionMode="Extended"
             SelectionChanged="OnMessageSelectionChanged"
             Visibility="{x:Bind FolderHeaderVisibility(SearchViewModel.IsSearchActive), Mode=OneWay}">
             <ListView.Footer>
@@ -190,6 +193,7 @@
             Grid.Row="1"
             ItemsSource="{x:Bind SearchViewModel.Results}"
             ItemContainerStyle="{StaticResource MessageCardStyle}"
+            x:Name="ResultsList"
             SelectionMode="Single"
             SelectionChanged="OnSearchResultSelectionChanged"
             Visibility="{x:Bind SearchViewModel.IsSearchActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">

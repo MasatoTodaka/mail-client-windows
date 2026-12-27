@@ -24,6 +24,13 @@ public sealed partial class SearchViewModel(ISearchIndex searchIndex) : ViewMode
     [ObservableProperty]
     private bool _isSearchActive;
 
+    // For messages that were deleted or moved from the results.
+    public void Remove(IReadOnlyCollection<Guid> messageIds)
+    {
+        foreach (var result in Results.Where(r => messageIds.Contains(r.Message.Id)).ToList())
+            Results.Remove(result);
+    }
+
     partial void OnSearchTextChanged(string value)
     {
         _debounceCts?.Cancel();

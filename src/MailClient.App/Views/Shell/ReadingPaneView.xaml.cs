@@ -408,7 +408,7 @@ public sealed partial class ReadingPaneView : UserControl
 
     private bool _isOpeningCompose;
 
-    private async Task OpenComposeAsync(ComposeMode mode)
+    public async Task OpenComposeAsync(ComposeMode mode)
     {
         var sourceMessage = ViewModel.SelectedMessage;
         if (sourceMessage is null || _isOpeningCompose)

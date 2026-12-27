@@ -356,49 +356,123 @@ public sealed partial class MessageListViewModel : ViewModelBase
     private static bool IsVirtualFolder(MailFolder folder) =>
         folder.SpecialUse is MailFolderSpecialUse.Flagged or MailFolderSpecialUse.Today;
 
-    // Available move targets for the right-click "移動" submenu: every real folder in the
-    // account except the message's own current folder (can't move it into itself) and any
-    // virtual folder (nothing to actually move into — not a real IMAP folder).
-    // Takes the message's folder explicitly (not _currentFolder) since when viewing a virtual
+    // Available move targets for the right-click "移動" submenu: every real folder of the account,
+    // except the one the messages are all in already. None for messages of several accounts.
+    // Goes by the messages' own folder (not _currentFolder) since when viewing a virtual
     // aggregate folder, _currentFolder is the virtual folder itself, not where the message
     // actually lives.
-    public async Task<IReadOnlyList<MailFolder>> GetMoveTargetFoldersAsync(Guid accountId, Guid excludeFolderId)
+    public async Task<IReadOnlyList<MailFolder>> GetMoveTargetFoldersAsync(IReadOnlyList<MailMessage> messages)
     {
-        var folders = await _folderStore.GetByAccountAsync(accountId, CancellationToken.None);
+        if (messages.Select(m => m.AccountId).Distinct().Count() != 1)
+            return [];
+
+        var folders = await _folderStore.GetByAccountAsync(messages[0].AccountId, CancellationToken.None);
         return folders
-            .Where(f => f.ImapFullName is not null && f.Id != excludeFolderId)
+            .Where(f => f.ImapFullName is not null && messages.Any(m => m.FolderId != f.Id))
             .OrderBy(f => f.DisplayName, StringComparer.Ordinal)
             .ToList();
     }
 
-    public async Task ToggleFlagOnMessageAsync(MailMessage message)
+    // Raised with the ids of messages that have left their folder, from here (not the reading pane).
+    public event EventHandler<IReadOnlyCollection<Guid>>? MessagesMoved;
+
+    // Being moved right now. Holding down Delete must not move the same message twice.
+    private readonly HashSet<Guid> _moving = [];
+
+    // The menu and the shortcuts offer one of the two for the whole selection: read if anything is
+    // unread, unread if nothing is. Likewise for the flag.
+    public static bool WouldMarkRead(IReadOnlyList<MailMessage> messages) => messages.Any(m => !m.IsRead);
+    public static bool WouldFlag(IReadOnlyList<MailMessage> messages) => messages.Any(m => !m.IsFlagged);
+
+    public Task ToggleReadAsync(IReadOnlyList<MailMessage> messages)
     {
-        await _messageActions.ToggleFlagAsync(message, CancellationToken.None);
-        await RefreshCurrentAsync();
+        var isRead = WouldMarkRead(messages);
+        return ForEachAsync(messages, async m =>
+        {
+            await _messageActions.SetReadAsync(m, isRead, CancellationToken.None);
+            return null;
+        });
     }
 
-    public async Task ToggleReadOnMessageAsync(MailMessage message)
+    public Task ToggleFlagAsync(IReadOnlyList<MailMessage> messages)
     {
-        await _messageActions.SetReadAsync(message, !message.IsRead, CancellationToken.None);
-        await RefreshCurrentAsync();
+        var isFlagged = WouldFlag(messages);
+        return ForEachAsync(messages, async m =>
+        {
+            await _messageActions.SetFlaggedAsync(m, isFlagged, CancellationToken.None);
+            return null;
+        });
     }
 
-    public async Task DeleteMessageAsync(MailMessage message)
+    // These three return false if a message had to stay, with the reason in ErrorMessage.
+    public Task<bool> DeleteAsync(IReadOnlyList<MailMessage> messages) =>
+        MoveAsync(messages, m => _messageActions.MoveToSpecialFolderAsync(m, MailFolderSpecialUse.Trash, CancellationToken.None));
+
+    public Task<bool> ArchiveAsync(IReadOnlyList<MailMessage> messages) =>
+        MoveAsync(messages, m => _messageActions.MoveToSpecialFolderAsync(m, MailFolderSpecialUse.Archive, CancellationToken.None));
+
+    public Task<bool> MoveAsync(IReadOnlyList<MailMessage> messages, MailFolder target) =>
+        MoveAsync(
+            messages.Where(m => m.FolderId != target.Id).ToList(),
+            m => _messageActions.MoveToFolderAsync(m, target, CancellationToken.None));
+
+    private async Task<bool> MoveAsync(IReadOnlyList<MailMessage> messages, Func<MailMessage, Task<string?>> move)
     {
-        ErrorMessage = await _messageActions.MoveToSpecialFolderAsync(message, MailFolderSpecialUse.Trash, CancellationToken.None);
-        await RefreshCurrentAsync();
+        var mine = messages.Where(m => _moving.Add(m.Id)).ToList();
+        if (mine.Count == 0)
+            return true; // under way already
+
+        var moved = new List<Guid>();
+        try
+        {
+            return await ForEachAsync(mine, async m =>
+            {
+                var error = await move(m);
+                if (error is null)
+                    moved.Add(m.Id);
+                return error;
+            }, () => MessagesMoved?.Invoke(this, moved));
+        }
+        finally
+        {
+            foreach (var message in mine)
+                _moving.Remove(message.Id);
+        }
     }
 
-    public async Task ArchiveMessageAsync(MailMessage message)
+    // One failure must not keep the others from being done.
+    private async Task<bool> ForEachAsync(IReadOnlyList<MailMessage> messages, Func<MailMessage, Task<string?>> action, Action? done = null)
     {
-        ErrorMessage = await _messageActions.MoveToSpecialFolderAsync(message, MailFolderSpecialUse.Archive, CancellationToken.None);
+        string? firstError = null;
+        foreach (var message in messages)
+        {
+            string? error;
+            try
+            {
+                error = await action(message);
+            }
+            catch (Exception ex)
+            {
+                error = $"操作に失敗しました: {ex.Message}";
+            }
+            firstError ??= error;
+        }
+        ErrorMessage = firstError;
+        done?.Invoke();
         await RefreshCurrentAsync();
+        return firstError is null;
     }
 
-    public async Task MoveMessageAsync(MailMessage message, MailFolder target)
+    // What to go on with once some of a list are gone: the one after them, or else the one before.
+    public static T? Neighbor<T>(IReadOnlyList<T> items, Func<T, bool> isLeaving) where T : class
     {
-        ErrorMessage = await _messageActions.MoveToFolderAsync(message, target, CancellationToken.None);
-        await RefreshCurrentAsync();
+        var last = -1;
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (isLeaving(items[i]))
+                last = i;
+        }
+        return last < 0 ? null : items.Skip(last + 1).FirstOrDefault() ?? items.Take(last).LastOrDefault(i => !isLeaving(i));
     }
 
     // May fire from the IMAP IDLE watcher's background thread, so everything here — including

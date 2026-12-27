@@ -2,8 +2,12 @@ using MailClient.App.Views.Shell;
 using MailClient.Core.Models;
 using MailClient.ViewModels.Compose;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace MailClient.App.Views.Compose;
 
@@ -104,6 +108,18 @@ public sealed partial class ComposeWindow : Window
         {
             _isAsking = false;
         }
+    }
+
+    // "Preview", as the text box would otherwise take it for a new line.
+    private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Enter ||
+            !InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
+            return;
+
+        e.Handled = true;
+        if (ViewModel.SendCommand.CanExecute(null))
+            ViewModel.SendCommand.Execute(null);
     }
 
     private async void OnRecipientTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs e)
