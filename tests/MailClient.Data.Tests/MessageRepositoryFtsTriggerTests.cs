@@ -47,6 +47,36 @@ public sealed class MessageRepositoryFtsTriggerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheIndexedBody_SurvivesAMessageUpdate_AndIsAskedForOnce()
+    {
+        var messages = new MessageRepository(_db);
+        var index = new FtsSearchIndex(_db);
+        var message = NewMessage(Guid.NewGuid(), uid: 1, subject: "first");
+        await messages.SaveAsync(message, default);
+        Assert.Empty(await index.GetUnindexedBodiesAsync(default));
+
+        message.IsBodyDownloaded = true;
+        await messages.SaveAsync(message, default);
+        Assert.Equal([message.Id], await index.GetUnindexedBodiesAsync(default));
+        await index.IndexBodyAsync(message.Id, "本文の中の言葉", default);
+        Assert.Empty(await index.GetUnindexedBodiesAsync(default));
+
+        await using (var connection = _db.CreateConnection())
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE messages SET subject = 'second';";
+            await command.ExecuteNonQueryAsync();
+        }
+        Assert.Single(await index.SearchAsync("中の言葉", null, 10, default));
+        Assert.Single(await index.SearchAsync("second", null, 10, default));
+        Assert.Empty(await index.SearchAsync("first", null, 10, default));
+
+        await messages.DeleteAsync(message.Id, default);
+        Assert.Empty(await index.SearchAsync("言葉", null, 10, default));
+    }
+
+    [Fact]
     public async Task Attachments_AreUnknownUntilSaved_AndSurviveAMessageUpdate()
     {
         var messages = new MessageRepository(_db);

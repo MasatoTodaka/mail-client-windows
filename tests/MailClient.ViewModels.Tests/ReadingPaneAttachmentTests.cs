@@ -4,6 +4,7 @@ using MailClient.Core;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
 using MailClient.ViewModels.Common;
+using MailClient.ViewModels.Search;
 using MailClient.ViewModels.Shell;
 using Xunit;
 
@@ -90,7 +91,7 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
             messages, attachments, folders, accounts, Stub.Of<ICredentialStore>((_, _) => "password"), () => imap,
             new AppDataPaths(_root),
             new MessageActionService(messages, folders, new FakeOutboxStore(), new FakeOutboxProcessor(), new FakeMailSyncService()),
-            new FakeSenderLogoService());
+            new FakeSenderLogoService(), new BodyIndexer(messages, Stub.Of<ISearchIndex>((_, _) => Task.CompletedTask)));
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
