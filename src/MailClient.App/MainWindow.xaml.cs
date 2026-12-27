@@ -1,9 +1,15 @@
 using MailClient.App.Views;
 using MailClient.Core.Abstractions;
+using MailClient.ViewModels.Compose;
 using MailClient.ViewModels.Shell;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace MailClient.App;
 
@@ -65,7 +71,60 @@ public sealed partial class MainWindow : Window
         // A reply that went out marks the original as answered.
         App.Services.GetRequiredService<IOutboxProcessor>().MessageSent += (_, _) =>
             DispatcherQueue.TryEnqueue(async () => await MessageList.ViewModel.RefreshCurrentAsync());
+        MessageList.ViewModel.MessagesMoved += (_, ids) =>
+        {
+            MessageList.SearchViewModel.Remove(ids);
+            if (ReadingPane.ViewModel.SelectedMessage is { } open && ids.Contains(open.Id))
+                ReadingPane.ViewModel.Close();
+        };
+        RootGrid.KeyDown += OnKeyDown;
         ReadingPane.ViewModel.MessageStateChanged += async (_, _) => await MessageList.ViewModel.RefreshCurrentAsync();
+    }
+
+    // Reaches here from anything in this window that didn't use the key itself, except the HTML
+    // message body, which keeps the keyboard to itself while it has the focus.
+    private async void OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        static bool IsDown(VirtualKey key) =>
+            InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
+        bool ctrl = IsDown(VirtualKey.Control), shift = IsDown(VirtualKey.Shift);
+        var isTyping = e.OriginalSource is TextBox or PasswordBox;
+        if (IsDown(VirtualKey.Menu) || (isTyping && !ctrl))
+            return;
+
+        var list = MessageList.ViewModel;
+        var targets = MessageList.TargetsFor(ReadingPane.ViewModel.SelectedMessage);
+        Func<Task>? action = (e.Key, ctrl, shift) switch
+        {
+            (VirtualKey.N, true, false) => Sidebar.OpenNewMessageAsync,
+            (VirtualKey.F, true, false) => () => { MessageList.FocusSearch(); return Task.CompletedTask; },
+            (VirtualKey.J, false, false) => () => { MessageList.SelectAdjacent(1); return Task.CompletedTask; },
+            (VirtualKey.K, false, false) => () => { MessageList.SelectAdjacent(-1); return Task.CompletedTask; },
+            // While typing a search, nothing may happen to the open message.
+            _ when isTyping || targets.Count == 0 => null,
+            (VirtualKey.Delete, false, false) => () => MessageList.RemoveAndGoOnAsync(targets, list.DeleteAsync),
+            (VirtualKey.E, true, false) => () => MessageList.RemoveAndGoOnAsync(targets, list.ArchiveAsync),
+            (VirtualKey.U, true, false) => () => list.ToggleReadAsync(targets),
+            (VirtualKey.G, true, false) => () => list.ToggleFlagAsync(targets),
+            _ when targets.Count > 1 => null,
+            (VirtualKey.R, true, false) => () => ReadingPane.OpenComposeAsync(ComposeMode.Reply),
+            (VirtualKey.R, true, true) => () => ReadingPane.OpenComposeAsync(ComposeMode.ReplyAll),
+            (VirtualKey.F, true, true) => () => ReadingPane.OpenComposeAsync(ComposeMode.Forward),
+            _ => null,
+        };
+        if (action is null)
+            return;
+
+        e.Handled = true;
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            list.ErrorMessage = $"操作に失敗しました: {ex.Message}";
+        }
     }
 
     // Entry point for toast activation: open the given message in the reading pane.

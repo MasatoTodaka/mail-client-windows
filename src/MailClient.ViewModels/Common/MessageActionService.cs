@@ -15,9 +15,13 @@ public sealed class MessageActionService(
     IOutboxProcessor outboxProcessor,
     IMailSyncService mailSyncService)
 {
-    public async Task ToggleFlagAsync(MailMessage message, CancellationToken ct)
+    public Task ToggleFlagAsync(MailMessage message, CancellationToken ct) => SetFlaggedAsync(message, !message.IsFlagged, ct);
+
+    public async Task SetFlaggedAsync(MailMessage message, bool newFlagged, CancellationToken ct)
     {
-        var newFlagged = !message.IsFlagged;
+        if (message.IsFlagged == newFlagged)
+            return;
+
         message.IsFlagged = newFlagged;
         await messageStore.SetFlaggedAsync(message.Id, newFlagged, ct);
 
@@ -53,6 +57,8 @@ public sealed class MessageActionService(
         var target = accountFolders.FirstOrDefault(f => f.SpecialUse == targetUse);
         if (target is null)
             return $"{DescribeSpecialUse(targetUse)}フォルダが見つかりません。";
+        if (target.Id == message.FolderId)
+            return $"すでに{DescribeSpecialUse(targetUse)}にあります。";
 
         return await MoveToFolderAsync(message, target, ct);
     }

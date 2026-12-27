@@ -37,6 +37,7 @@
                 HorizontalAlignment="Stretch"
                 Height="40"
                 CornerRadius="12"
+                ToolTipService.ToolTip="Ctrl+N"
                 AutomationProperties.Name="新規メール">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <FontIcon Glyph="&#xE70F;" FontSize="14" />

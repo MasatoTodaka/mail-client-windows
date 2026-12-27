@@ -180,12 +180,17 @@ public sealed partial class ReadingPaneViewModel(
             return;
         }
 
+        Close();
+        MessageStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void Close()
+    {
         SelectedMessage = null;
         PlainTextBody = null;
         HtmlBody = null;
         IsHtml = false;
         ShowAttachments([]);
-        MessageStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void ApplyHtmlRendering()
