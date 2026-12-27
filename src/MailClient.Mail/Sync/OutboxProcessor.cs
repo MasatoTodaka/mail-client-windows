@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
@@ -16,7 +17,25 @@ public sealed class OutboxProcessor(
     ISmtpSender smtpSender,
     Func<IImapAccountClient> imapClientFactory) : IOutboxProcessor
 {
+    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _gates = new();
+
+    // One run at a time per account. Every message read or moved starts a run, so with a large
+    // message still being sent, a second one would find it in the queue and send it again.
     public async Task ProcessAsync(Guid accountId, CancellationToken ct)
+    {
+        var gate = _gates.GetOrAdd(accountId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            await ProcessPendingAsync(accountId, ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task ProcessPendingAsync(Guid accountId, CancellationToken ct)
     {
         var pending = await outboxStore.GetPendingAsync(accountId, ct);
         if (pending.Count == 0)

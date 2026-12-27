@@ -1,6 +1,8 @@
+using MailClient.App.Views.Shell;
 using MailClient.ViewModels.Compose;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace MailClient.App.Views.Compose;
 
@@ -20,6 +22,26 @@ public sealed partial class ComposeWindow : Window
                 Close();
         };
     }
+
+    private async void OnAttachClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            ViewModel.AddFiles(await AttachmentFiles.PickAsync(AppWindow.Id));
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = $"ファイルを添付できませんでした: {ex.Message}";
+        }
+    }
+
+    private void OnRemoveAttachmentClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ComposeAttachment attachment })
+            ViewModel.RemoveAttachmentCommand.Execute(attachment);
+    }
+
+    private Visibility AttachmentsVisibility(int count) => count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
     private void OnCancelClick(object sender, RoutedEventArgs e) => Close();
 

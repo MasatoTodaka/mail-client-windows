@@ -327,6 +327,10 @@ public sealed partial class ReadingPaneView : UserControl
 
         var composeViewModel = App.Services.GetRequiredService<ComposeViewModel>();
         composeViewModel.Prepare(mode, sourceMessage, quotedBody);
+        if (mode == ComposeMode.Forward)
+            _ = composeViewModel.AddForwardedAttachmentsAsync(
+                () => ViewModel.GetAttachmentsAsync(sourceMessage),
+                attachment => ViewModel.DownloadAttachmentAsync(sourceMessage, attachment));
 
         var composeWindow = new ComposeWindow(composeViewModel);
         composeWindow.Activate();

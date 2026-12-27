@@ -327,19 +327,24 @@ public sealed partial class ReadingPaneViewModel(
 
     // Uses the stored list when there is one. Messages first opened before attachments were
     // supported have a cached body but no list, so those are looked up on the server once.
+    public async Task<IReadOnlyList<MailAttachment>> GetAttachmentsAsync(MailMessage message)
+    {
+        if (await attachmentStore.GetAsync(message.Id, CancellationToken.None) is { } stored)
+            return stored;
+
+        using var client = imapClientFactory();
+        var imapFullName = await ConnectForAsync(client, message);
+        var attachments = await client.FetchAttachmentListAsync(imapFullName, message, CancellationToken.None);
+        await client.DisconnectAsync();
+        await SaveAttachmentListAsync(message, attachments);
+        return attachments;
+    }
+
     private async Task LoadAttachmentsAsync(MailMessage message)
     {
         try
         {
-            var attachments = await attachmentStore.GetAsync(message.Id, CancellationToken.None);
-            if (attachments is null)
-            {
-                using var client = imapClientFactory();
-                var imapFullName = await ConnectForAsync(client, message);
-                attachments = await client.FetchAttachmentListAsync(imapFullName, message, CancellationToken.None);
-                await client.DisconnectAsync();
-                await SaveAttachmentListAsync(message, attachments);
-            }
+            var attachments = await GetAttachmentsAsync(message);
 
             // The user may have moved on to another message in the meantime.
             if (ReferenceEquals(SelectedMessage, message))
@@ -382,14 +387,34 @@ public sealed partial class ReadingPaneViewModel(
         if (message is null || message.Id != attachment.MessageId)
             return null;
 
+        ErrorMessage = null;
+        IsBusy = true;
+        try
+        {
+            return await DownloadAttachmentAsync(message, attachment);
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(SelectedMessage, message))
+                ErrorMessage = $"添付ファイルの取得に失敗しました: {ex.Message}";
+            return null;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    // The same for any message, not just the open one (a forward may still be collecting its
+    // attachments when the user has moved on). Throws on failure.
+    public async Task<string> DownloadAttachmentAsync(MailMessage message, MailAttachment attachment)
+    {
         // One directory per attachment, so equal names in different messages don't collide.
         var directory = Path.Combine(appDataPaths.AttachmentsDirectory, attachment.Id.ToString("N"));
         var path = Path.Combine(directory, SafeFileName.From(attachment.FileName));
         if (File.Exists(path))
             return path;
 
-        ErrorMessage = null;
-        IsBusy = true;
         var partialPath = Path.Combine(directory, $"{Guid.NewGuid():N}.part");
         try
         {
@@ -407,16 +432,10 @@ public sealed partial class ReadingPaneViewModel(
             File.Move(partialPath, path, overwrite: true);
             return path;
         }
-        catch (Exception ex)
+        catch
         {
             TryDelete(partialPath);
-            if (ReferenceEquals(SelectedMessage, message))
-                ErrorMessage = $"添付ファイルの取得に失敗しました: {ex.Message}";
-            return null;
-        }
-        finally
-        {
-            IsBusy = false;
+            throw;
         }
     }
 
