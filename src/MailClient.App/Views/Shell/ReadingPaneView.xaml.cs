@@ -97,6 +97,9 @@ public sealed partial class ReadingPaneView : UserControl
             throw;
         }
 
+        // The default, Auto, follows Windows: in dark mode the page is then painted near-black
+        // despite DefaultBackgroundColor, while mail that sets no colors keeps its black text.
+        webView.CoreWebView2.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Light;
         webView.CoreWebView2.ProcessFailed += OnWebViewProcessFailed;
         return webView;
     }
