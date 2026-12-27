@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using MailClient.Core;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
@@ -16,6 +17,8 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
     private readonly ReadingPaneViewModel _viewModel;
 
     private IReadOnlyList<MailAttachment>? _stored;
+    private Dictionary<string, byte[]> _inlineImages = [];
+    private List<string> _requestedContentIds = [];
     private int _connections;
     private Exception? _connectError;
     private Exception? _downloadError;
@@ -66,6 +69,9 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
                     return _connectError is null ? Task.CompletedTask : Task.FromException(_connectError);
                 case nameof(IImapAccountClient.FetchAttachmentListAsync):
                     return Task.FromResult<IReadOnlyList<MailAttachment>>([_pdf]);
+                case nameof(IImapAccountClient.FetchInlineImagesAsync):
+                    _requestedContentIds.AddRange((IEnumerable<string>)args[2]!);
+                    return Task.FromResult<IReadOnlyDictionary<string, byte[]>>(_inlineImages);
                 case nameof(IImapAccountClient.DownloadAttachmentAsync):
                     ((Stream)args[3]!).Write("%PDF"u8);
                     return _downloadError is null ? Task.CompletedTask : Task.FromException(_downloadError);
@@ -135,6 +141,88 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
         Assert.Empty(Directory.GetFiles(Path.Combine(_root, "Attachments"), "*", SearchOption.AllDirectories));
         Assert.False(_viewModel.IsBusy);
     }
+
+    [Fact]
+    public async Task EmbeddedImages_AreMappedAndDownloadedOnce_WithoutCountingAsRemote()
+    {
+        _stored = [];
+        _inlineImages = new() { ["logo@x"] = [1, 2, 3], ["bg 1@x"] = [4] };
+        UseHtml("""
+            <style>.a{background:url('cid:bg%201@x')}</style>
+            <img src="cid:logo@x"><img src="CID:gone@x"><td background="cid:logo@x" style="background:url(&quot;cid:logo@x&quot;)">
+            """);
+
+        await _viewModel.LoadAsync(_message);
+        Assert.DoesNotContain("cid:", _viewModel.HtmlBody, StringComparison.OrdinalIgnoreCase);
+        Assert.False(_viewModel.HasBlockedRemoteImages);
+        Assert.Equal(["bg 1@x", "gone@x", "logo@x"], _requestedContentIds.Order());
+
+        // In document order: the style sheet, the two pictures, then the cell's two references.
+        var urls = InlineUrls();
+        Assert.Equal(5, urls.Count);
+        Assert.Equal([4], await ReadInlineAsync(urls[0]));
+        Assert.Equal([1, 2, 3], await ReadInlineAsync(urls[1]));
+        Assert.Null(await _viewModel.GetInlineImagePathAsync(urls[2]));
+        Assert.Equal(urls[1], urls[3]);
+        Assert.Equal(urls[1], urls[4]);
+
+        // Cached now, including the fact that one is missing.
+        await _viewModel.LoadAsync(_message);
+        Assert.Equal([1, 2, 3], await ReadInlineAsync(urls[1]));
+        Assert.Equal(1, _connections);
+    }
+
+    [Fact]
+    public async Task EmbeddedImages_Offline_ShowTheBodyWithAnError_AndAreRetried()
+    {
+        _stored = [];
+        _inlineImages = new() { ["logo@x"] = [1] };
+        UseHtml("<p>text</p><img src=\"cid:logo@x\">");
+        _connectError = new ImapConnectionException("offline", new IOException());
+
+        await _viewModel.LoadAsync(_message);
+        Assert.Contains("text", _viewModel.HtmlBody);
+        Assert.Null(await _viewModel.GetInlineImagePathAsync(InlineUrls()[0]));
+        Assert.Contains("offline", _viewModel.ErrorMessage);
+
+        _connectError = null;
+        await _viewModel.LoadAsync(_message);
+        Assert.Equal([1], await ReadInlineAsync(InlineUrls()[0]));
+        Assert.Null(_viewModel.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("https://inline-image.invalid/../body.txt")]
+    [InlineData("https://inline-image.invalid/00000000000000000000000000000000/..%5Cbody.txt")]
+    [InlineData("https://inline-image.invalid/00000000000000000000000000000000/..\\body.txt")]
+    [InlineData("https://example.com/x")]
+    public async Task InlineImageUrls_CannotReachOtherFiles(string url) =>
+        Assert.Null(await _viewModel.GetInlineImagePathAsync(url));
+
+    [Fact]
+    public async Task RemoteImages_AreStillBlocked()
+    {
+        _stored = [];
+        UseHtml("<img src=\"https://tracker.example/p.gif\">");
+
+        await _viewModel.LoadAsync(_message);
+
+        Assert.DoesNotContain("tracker.example", _viewModel.HtmlBody);
+        Assert.True(_viewModel.HasBlockedRemoteImages);
+        Assert.Equal(0, _connections);
+    }
+
+    private void UseHtml(string html)
+    {
+        _message.BodyHtmlPath = Path.Combine(_root, "body.html");
+        File.WriteAllText(_message.BodyHtmlPath, html);
+    }
+
+    private List<string> InlineUrls() =>
+        Regex.Matches(_viewModel.HtmlBody!, @"https://inline-image\.invalid/[0-9a-fA-F/]+").Select(m => m.Value).ToList();
+
+    private async Task<byte[]> ReadInlineAsync(string url) =>
+        await File.ReadAllBytesAsync((await _viewModel.GetInlineImagePathAsync(url))!);
 
     // Interface stand-in answering every call through one delegate.
     public class Stub : DispatchProxy

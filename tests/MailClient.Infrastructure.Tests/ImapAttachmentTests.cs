@@ -12,6 +12,7 @@ namespace MailClient.Infrastructure.Tests;
 public sealed class ImapAttachmentTests
 {
     private static readonly byte[] Pdf = Encoding.ASCII.GetBytes("%PDF-1.4 test file");
+    private static readonly byte[] Logo = [0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF];
 
     // HTML with an embedded logo, a PDF sent as inline (as Apple Mail does) and a regular one
     // with an encoded Japanese name.
@@ -48,6 +49,18 @@ public sealed class ImapAttachmentTests
         await client.DownloadAttachmentAsync("INBOX", message, attachment, stream, default);
 
         Assert.Equal(Pdf, stream.ToArray());
+    }
+
+    [Fact]
+    public async Task InlineImages_AreFoundByContentId_AndUnknownIdsAreLeftOut()
+    {
+        using var server = new ScriptedImapServer("id@x");
+        using var client = await server.ConnectAsync();
+
+        var images = await client.FetchInlineImagesAsync("INBOX", Message("id@x"), ["logo@x", "missing@x"], default);
+
+        Assert.Equal(Logo, Assert.Single(images).Value);
+        Assert.Equal("logo@x", Assert.Single(images).Key);
     }
 
     [Fact]
@@ -114,19 +127,21 @@ public sealed class ImapAttachmentTests
                     await writer.WriteLineAsync(
                         $"* 1 FETCH (UID 7 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\") BODYSTRUCTURE ({Structure} \"mixed\" (\"boundary\" \"m\") NIL NIL NIL))");
                 else if (command.Contains("BODY.PEEK[2"))
-                    await WritePartAsync(writer, command);
+                    await WritePartAsync(writer, command, "application/pdf", Pdf);
+                else if (command.Contains("BODY.PEEK[1.2"))
+                    await WritePartAsync(writer, command, "image/png", Logo);
 
                 await writer.WriteLineAsync(command.StartsWith("EXAMINE") ? $"{tag} OK [READ-ONLY] done" : $"{tag} OK done");
             }
         }
 
-        private static async Task WritePartAsync(StreamWriter writer, string command)
+        private static async Task WritePartAsync(StreamWriter writer, string command, string type, byte[] content)
         {
             var sections = Regex.Matches(command, @"BODY\.PEEK\[([^\]]+)\]").Select(m => m.Groups[1].Value).Select(section =>
             {
                 var data = section.EndsWith("MIME")
-                    ? "Content-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n"
-                    : Convert.ToBase64String(Pdf);
+                    ? $"Content-Type: {type}\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                    : Convert.ToBase64String(content);
                 return $"BODY[{section}] {{{data.Length}}}\r\n{data}";
             });
             await writer.WriteLineAsync($"* 1 FETCH (UID 7 {string.Join(' ', sections)})");

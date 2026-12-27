@@ -194,6 +194,27 @@ public sealed class ImapAccountClient : IImapAccountClient
         }
     }
 
+    public async Task<IReadOnlyDictionary<string, byte[]>> FetchInlineImagesAsync(
+        string imapFullName, MailMessage message, IReadOnlyCollection<string> contentIds, CancellationToken ct)
+    {
+        var (folder, body) = await FetchStructureAsync(imapFullName, message, ct);
+        var images = new Dictionary<string, byte[]>();
+        foreach (var contentId in contentIds)
+        {
+            if (AttachmentParts.FindByContentId(body, contentId) is not { } part)
+                continue;
+
+            using var entity = await folder.GetBodyPartAsync(new UniqueId(message.Uid), part, ct);
+            if (entity is not MimePart { Content: { } content })
+                continue;
+
+            using var stream = new MemoryStream();
+            await content.DecodeToAsync(stream, ct);
+            images[contentId] = stream.ToArray();
+        }
+        return images;
+    }
+
     private async Task<(IMailFolder Folder, BodyPart? Body)> FetchStructureAsync(
         string imapFullName, MailMessage message, CancellationToken ct)
     {

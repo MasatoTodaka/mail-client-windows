@@ -36,6 +36,11 @@ public interface IImapAccountClient : IDisposable
     Task DownloadAttachmentAsync(
         string imapFullName, MailMessage message, MailAttachment attachment, Stream destination, CancellationToken ct);
 
+    // Downloads the parts an HTML body refers to as cid:<content id>. Ids the message doesn't
+    // contain are left out of the result.
+    Task<IReadOnlyDictionary<string, byte[]>> FetchInlineImagesAsync(
+        string imapFullName, MailMessage message, IReadOnlyCollection<string> contentIds, CancellationToken ct);
+
     Task SetFlagsAsync(string imapFullName, uint uid, bool isRead, bool isFlagged, CancellationToken ct);
     Task MoveAsync(string imapFullName, uint uid, string destinationFullName, CancellationToken ct);
     Task DeleteAsync(string imapFullName, uint uid, CancellationToken ct);
