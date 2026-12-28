@@ -410,7 +410,7 @@ public sealed partial class ReadingPaneViewModel(
             .First(h => h.Uid == message.Uid);
         message.ReplyTo = header.ReplyTo ?? string.Empty;
         message.Unsubscribe = header.Unsubscribe ?? string.Empty;
-        await messageStore.SaveAsync(message, CancellationToken.None);
+        await messageStore.SetReplyHeadersAsync(message.Id, message.ReplyTo, message.Unsubscribe, CancellationToken.None);
         await client.DisconnectAsync();
     }
 

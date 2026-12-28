@@ -16,16 +16,25 @@ public sealed class CredentialLockerStore : ICredentialStore
     private const int TokenPartLength = 1000;
     private const int MaxTokenParts = 8;
 
+    // Replacing a token takes several steps, during which others must not find it missing or incomplete.
+    private readonly object _gate = new();
+
     public void SaveImapPassword(Guid accountId, string password)
     {
-        RemoveToken(accountId);
-        Save(ImapResource, accountId, password);
+        lock (_gate)
+        {
+            RemoveToken(accountId);
+            Save(ImapResource, accountId, password);
+        }
     }
 
     public void SaveSmtpPassword(Guid accountId, string password)
     {
-        RemoveToken(accountId);
-        Save(SmtpResource, accountId, password);
+        lock (_gate)
+        {
+            RemoveToken(accountId);
+            Save(SmtpResource, accountId, password);
+        }
     }
 
     public void SaveSignInToken(Guid accountId, string token)
@@ -34,15 +43,21 @@ public sealed class CredentialLockerStore : ICredentialStore
         if (parts.Count is 0 or > MaxTokenParts)
             throw new InvalidOperationException("サインインの情報を保存できません。");
 
-        Remove(accountId);
-        for (var i = 0; i < parts.Count; i++)
-            Save($"{TokenResource}.{i}", accountId, parts[i]);
+        lock (_gate)
+        {
+            Remove(accountId);
+            for (var i = 0; i < parts.Count; i++)
+                Save($"{TokenResource}.{i}", accountId, parts[i]);
+        }
     }
 
     public string? GetSignInToken(Guid accountId)
     {
-        var parts = Enumerable.Range(0, MaxTokenParts).Select(i => TryRetrieve($"{TokenResource}.{i}", accountId)).TakeWhile(p => p is not null);
-        return string.Concat(parts) is { Length: > 0 } token ? token : null;
+        lock (_gate)
+        {
+            var parts = Enumerable.Range(0, MaxTokenParts).Select(i => TryRetrieve($"{TokenResource}.{i}", accountId)).TakeWhile(p => p is not null);
+            return string.Concat(parts) is { Length: > 0 } token ? token : null;
+        }
     }
 
     private static void RemoveToken(Guid accountId)

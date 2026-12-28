@@ -6,6 +6,7 @@ namespace MailClient.Mail.Rules;
 public sealed class MailRuleEngine(
     IMailRuleStore ruleStore,
     IMessageStore messageStore,
+    IFolderStore folderStore,
     IMailSyncService syncService,
     IOutboxStore outboxStore,
     IOutboxProcessor outboxProcessor,
@@ -20,8 +21,12 @@ public sealed class MailRuleEngine(
         if (rules.Count == 0)
             return 0;
 
+        // Not what the user has sent, thrown away or not finished: rules are about incoming mail.
+        var folders = (await folderStore.GetByAccountAsync(accountId, ct)).Where(f => f.SpecialUse is
+            MailFolderSpecialUse.Sent or MailFolderSpecialUse.Drafts or MailFolderSpecialUse.Trash or MailFolderSpecialUse.Junk);
+        var excluded = folders.Select(f => f.Id).ToHashSet();
         var count = 0;
-        foreach (var message in await messageStore.GetByAccountAsync(accountId, ct))
+        foreach (var message in (await messageStore.GetByAccountAsync(accountId, ct)).Where(m => !excluded.Contains(m.FolderId)))
         {
             if (await TryApplyAsync(rules, message, download: false, ct))
                 count++;
@@ -69,8 +74,12 @@ public sealed class MailRuleEngine(
 
     // Like MessageActionService: act on the local state at once and leave the server to the
     // Outbox, since this must survive being offline the same way.
-    private async Task<bool> ApplyAsync(MailRule rule, MailMessage message, CancellationToken ct)
+    private async Task<bool> ApplyAsync(MailRule rule, MailMessage matched, CancellationToken ct)
     {
+        // As it is now: getting the text takes a while, in which the user may have dealt with it.
+        if (await messageStore.GetByIdAsync(matched.Id, ct) is not { } message || message.FolderId != matched.FolderId)
+            return false;
+
         List<OutboxAction> actions = [];
         void Enqueue(OutboxActionType type, Guid? targetFolderId = null) => actions.Add(new OutboxAction
         {

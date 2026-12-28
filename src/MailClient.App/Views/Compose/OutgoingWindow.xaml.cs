@@ -41,7 +41,8 @@ public sealed partial class OutgoingWindow : Window
     private async void OnEditUnsentClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: UnsentItem item } && await ViewModel.EditUnsentAsync(item) is { } draft)
-            ComposeWindow.OpenDraft(draft);
+            ComposeWindow.OpenDraft(
+                draft, item.IsWaiting ? "編集のため、送信の予約を取り消しました。書き終えたら「送信」か「あとで送信」を押してください。" : null);
     }
 
     private async void OnDeleteUnsentClick(object sender, RoutedEventArgs e)

@@ -86,7 +86,9 @@ public sealed class ProviderSignIn(ICredentialStore credentialStore, ISettingsSt
             // Microsoft hands out a new one each time.
             if (Text(answer, "refresh_token") is { Length: > 0 } renewed && renewed != signInToken)
             {
-                credentialStore.SaveSignInToken(account.Id, renewed);
+                // Unless the user has signed in again, or removed the account, meanwhile.
+                if (credentialStore.GetSignInToken(account.Id) == signInToken)
+                    credentialStore.SaveSignInToken(account.Id, renewed);
                 signInToken = renewed;
             }
             var seconds = answer.TryGetProperty("expires_in", out var expiry) && expiry.TryGetInt32(out var value) ? value : 0;

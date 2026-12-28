@@ -120,6 +120,8 @@ public sealed class BodyDownloader : IMessageTextSource
             _failed.Clear();
     }
 
+    private readonly SemaphoreSlim _singleDownload = new(1, 1);
+
     public async Task<string?> GetTextAsync(MailMessage message, bool download, CancellationToken ct)
     {
         try
@@ -129,10 +131,19 @@ public sealed class BodyDownloader : IMessageTextSource
                 && await _accountStore.GetByIdAsync(message.AccountId, ct) is { } account
                 && _credentialStore.GetImapPassword(account.Id) is { } password)
             {
-                using var client = _imapClientFactory();
-                await client.ConnectAsync(account, password, ct);
-                await DownloadAsync(client, message.Id, ct);
-                await client.DisconnectAsync();
+                // One at a time: servers limit the connections, and mail can arrive by the dozen.
+                await _singleDownload.WaitAsync(ct);
+                try
+                {
+                    using var client = _imapClientFactory();
+                    await client.ConnectAsync(account, password, ct);
+                    await DownloadAsync(client, message.Id, ct);
+                    await client.DisconnectAsync();
+                }
+                finally
+                {
+                    _singleDownload.Release();
+                }
                 stored = await _messageStore.GetByIdAsync(message.Id, ct);
             }
             return stored is { IsBodyDownloaded: true }

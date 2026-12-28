@@ -148,6 +148,23 @@ public sealed class ComposeDraftTests : IDisposable
     }
 
     [Fact]
+    public async Task SendingTwiceAtOnce_SendsOnce()
+    {
+        var viewModel = NewViewModel();
+        await viewModel.PrepareNewAsync(_first.Id);
+        viewModel.To = "a@x";
+        viewModel.StartFormatting();
+        var editor = new TaskCompletionSource();
+        viewModel.UpdateFromEditor = () => editor.Task;
+        var later = viewModel.ScheduleCommand.ExecuteAsync(DateTimeOffset.Now.AddDays(1));
+        var now = viewModel.SendCommand.ExecuteAsync(null);
+        editor.SetResult();
+        await Task.WhenAll(later, now);
+        await viewModel.SendCommand.ExecuteAsync(null);
+        Assert.True(Assert.Single(_queued).IsScheduled);
+    }
+
+    [Fact]
     public void SuggestedTimes_AreAllAhead()
     {
         static string Of(DateTime now) => string.Join(" ", SendTimes.Suggest(now).Select(t => $"{t.Name}{t.Time.LocalDateTime:dHH}"));

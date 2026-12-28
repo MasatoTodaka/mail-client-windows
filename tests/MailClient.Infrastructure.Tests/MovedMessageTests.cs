@@ -114,7 +114,7 @@ public sealed class MovedMessageTests : IAsyncLifetime
         var rules = new MailRuleRepository(_db);
         var settings = new SettingsRepository(_db);
         var search = new MailClient.Data.Search.FtsSearchIndex(_db);
-        var engine = new MailClient.Mail.Rules.MailRuleEngine(rules, _messages, _sync, _outbox, _processor,
+        var engine = new MailClient.Mail.Rules.MailRuleEngine(rules, _messages, _folders, _sync, _outbox, _processor,
             new MailClient.ViewModels.Search.BodyDownloader(
                 _messages, _folders, new AccountRepository(_db), Stub.Of<ICredentialStore>((_, _) => "p"), settings,
                 Stub.Of<IMailSyncService>((_, _) => null), _server.CreateClient, new AppDataPaths(_root),
@@ -139,6 +139,78 @@ public sealed class MovedMessageTests : IAsyncLifetime
         Assert.True(_server.Find("Archive", "target") is { Seen: true, Flagged: true });
         Assert.False(await engine.TryApplyAsync(stored, default)); // nothing left to do
         Assert.Equal(0, await engine.RunNowAsync(_account.Id, default));
+    }
+
+    private sealed class TextSource(Func<Task> beforeAnswer) : IMessageTextSource
+    {
+        public async Task<string?> GetTextAsync(MailMessage message, bool download, CancellationToken ct)
+        {
+            await beforeAnswer();
+            return "text";
+        }
+    }
+
+    [Fact]
+    public async Task ARule_LeavesAloneWhatTheUserHasDealtWithMeanwhile_AndWhatIsNotIncoming()
+    {
+        var rules = new MailRuleRepository(_db);
+        await rules.SaveAsync(new MailRule { Id = Guid.NewGuid(), AccountId = _account.Id, BodyContains = "text", TargetFolderId = _archive.Id }, default);
+        var message = await LocalAsync("target");
+        var engine = new MailClient.Mail.Rules.MailRuleEngine(rules, _messages, _folders, _sync, _outbox, _processor,
+            new TextSource(() => _messages.MoveAsync(message.Id, _trash.Id, default)));
+
+        Assert.False(await engine.TryApplyAsync(message, default));
+        Assert.Equal(_trash.Id, (await _messages.GetByIdAsync(message.Id, default))!.FolderId);
+        Assert.Equal(0, await engine.RunNowAsync(_account.Id, default)); // it is all in the trash and the archive
+        Assert.Equal(2, (await _messages.GetPageAsync(_trash.Id, 0, 10, default)).Count);
+    }
+
+    [Fact]
+    public async Task AMoveToAFolderThatIsGone_IsUndone()
+    {
+        var gone = await AddFolderAsync("Gone", MailFolderSpecialUse.None);
+        await MoveAsync("target", gone);
+        await SettleAsync();
+
+        var message = await LocalAsync("target");
+        Assert.Equal((_inbox.Id, _inbox.Id), (message.FolderId, message.ServerFolderId));
+        Assert.Empty(await _outbox.GetPendingAsync(_account.Id, default));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFolderChangedDuringItsSync_StaysThatWay(bool isDeleted)
+    {
+        var project = await AddFolderAsync("Project", MailFolderSpecialUse.None);
+        _server.Add("Project", "p");
+        await AddFolderAsync("Work", MailFolderSpecialUse.None); // left over from one deleted elsewhere
+        _server.HeadersFetched = () => isDeleted ? _folders.DeleteAsync(project.Id, default) : _folders.RenameAsync(project, "Work", '/', "Work", default);
+        try
+        {
+            await _sync.SyncFolderAsync(project.Id, SyncDepth.RecentOnly, default);
+        }
+        catch when (isDeleted)
+        {
+            // There is nowhere to put the messages.
+        }
+
+        var known = (await _folders.GetByAccountAsync(_account.Id, default)).Where(f => f.ImapFullName is "Project" or "Work");
+        Assert.Equal(isDeleted ? [] : [project.Id], known.Where(f => isDeleted ? f.Id == project.Id : true).Select(f => f.Id));
+    }
+
+    [Fact]
+    public async Task HeadersLoadedLater_ChangeNothingElse()
+    {
+        var message = await LocalAsync("target");
+        await _messages.SetFlaggedAsync(message.Id, true, default);
+        await _messages.SetReplyHeadersAsync(message.Id, "r@x", "u", default);
+        var stored = (await _messages.GetByIdAsync(message.Id, default))!;
+        Assert.Equal((true, "r@x", "u"), (stored.IsFlagged, stored.ReplyTo, stored.Unsubscribe));
+
+        await _messages.DeleteAsync(message.Id, default);
+        await _messages.SetReplyHeadersAsync(message.Id, "r@x", "u", default);
+        Assert.Null(await _messages.GetByIdAsync(message.Id, default));
     }
 
     public Task DisposeAsync()
@@ -810,6 +882,8 @@ public sealed class MovedMessageTests : IAsyncLifetime
                 case "DeleteAsync":
                     _folders[(string)args[0]!].RemoveAll(e => ((IReadOnlyCollection<uint>)args[1]!).Contains(e.Uid));
                     return Task.CompletedTask;
+                case "MoveAsync" when !_folders.ContainsKey((string)args[2]!):
+                    return Task.FromException<uint?>(new MailKit.FolderNotFoundException((string)args[2]!));
                 case "MoveAsync":
                     // Like a real server, silently does nothing for a UID that doesn't exist.
                     uint? newUid = ByUid((uint)args[1]!) is { } moved

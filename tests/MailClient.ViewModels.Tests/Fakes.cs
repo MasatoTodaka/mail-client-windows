@@ -25,6 +25,7 @@ internal sealed class FakeMessageStore : IMessageStore
     public Task<int> FixMojibakeSubjectsAsync(CancellationToken ct) => throw new NotImplementedException();
     public Task<IReadOnlyList<MailMessage>> GetDownloadedBodyMessagesAsync(CancellationToken ct) => throw new NotImplementedException();
     public Task SaveAsync(MailMessage message, CancellationToken ct) => throw new NotImplementedException();
+    public Task SetReplyHeadersAsync(Guid id, string replyTo, string unsubscribe, CancellationToken ct) => Task.CompletedTask;
     public Task MoveAsync(Guid id, Guid folderId, CancellationToken ct) => throw new NotImplementedException();
     public Task SetServerLocationAsync(Guid id, Guid serverFolderId, uint uid, CancellationToken ct) => throw new NotImplementedException();
     public Task UpdateDateAsync(Guid messageId, DateTimeOffset date, CancellationToken ct) => throw new NotImplementedException();
@@ -49,6 +50,7 @@ internal sealed class FakeFolderStore : IFolderStore
     public Task SaveAsync(MailFolder folder, CancellationToken ct) => throw new NotImplementedException();
     public Task UpdateCountsAsync(Guid folderId, int unreadCount, int totalCount, CancellationToken ct) => throw new NotImplementedException();
     public Task<(int Unread, int Total)?> AdjustCountsAsync(Guid folderId, int unreadDelta, int totalDelta, CancellationToken ct) => throw new NotImplementedException();
+    public Task SetSyncStateAsync(Guid folderId, uint uidValidity, uint uidNext, int unreadCount, int totalCount, CancellationToken ct) => throw new NotImplementedException();
     public Task RenameAsync(MailFolder folder, string newFullName, char separator, string newDisplayName, CancellationToken ct) => throw new NotImplementedException();
     public Task DeleteAsync(Guid folderId, CancellationToken ct) => throw new NotImplementedException();
     public Task ReorderAsync(IReadOnlyList<Guid> orderedFolderIds, CancellationToken ct) => throw new NotImplementedException();

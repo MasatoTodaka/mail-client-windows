@@ -10,6 +10,7 @@ public interface IMailRuleEngine
 
     // Runs TryApplyAsync over every locally-known message for the account (e.g. after the user
     // adds a new rule and wants it applied retroactively). Returns how many messages
-    // that concerned. Rules about the text only see messages whose text is on this PC.
+    // that concerned. Leaves out what was sent or
+    // thrown away. Rules about the text only see messages whose text is on this PC.
     Task<int> RunNowAsync(Guid accountId, CancellationToken ct);
 }
