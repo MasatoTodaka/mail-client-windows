@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using H.NotifyIcon;
 using MailClient.Core;
 using MailClient.Core.Abstractions;
+using MailClient.ViewModels.Compose;
 using MailClient.ViewModels.Search;
 using MailClient.Core.Text;
 using MailClient.Data;
@@ -326,7 +327,7 @@ public partial class App : Application
         _mainWindow.Activate();
     }
 
-    private void ExitApp()
+    private async void ExitApp()
     {
         // Diagnostic only: Environment.Exit(0) placed first (with nothing else required to
         // succeed first) still didn't kill the process per user report, which is only explicable
@@ -342,6 +343,18 @@ public partial class App : Application
         catch
         {
             // Best-effort diagnostic; must not block the actual exit below.
+        }
+
+        // A message sent moments ago is still being held back; without this it would only go out with
+        // the next start.
+        try
+        {
+            _mainWindow?.AppWindow.Hide();
+            await Task.Run(() => Services.GetRequiredService<OutgoingViewModel>().SendHeldAsync()).WaitAsync(TimeSpan.FromMinutes(1));
+        }
+        catch
+        {
+            // Still queued.
         }
 
         // Process.Kill() is a hard OS-level TerminateProcess call (the same thing Task Manager's

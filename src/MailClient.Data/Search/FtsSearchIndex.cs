@@ -41,7 +41,7 @@ public sealed class FtsSearchIndex(MailDbContext db) : ISearchIndex
             SELECT m.*, messages_fts.body AS fts_body
             FROM messages_fts
             JOIN messages m ON m.rowid = messages_fts.rowid
-            WHERE {string.Join(" AND ", conditions)}
+            WHERE m.is_deleted = 0 AND {string.Join(" AND ", conditions)}
               AND ($accountId IS NULL OR m.account_id = $accountId)
             ORDER BY m.date DESC
             LIMIT $limit;

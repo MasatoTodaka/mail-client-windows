@@ -63,6 +63,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<ComposeViewModel>();
         services.AddSingleton<BodyIndexer>();
         services.AddSingleton<OutgoingViewModel>();
+        services.AddSingleton<UndoViewModel>();
         services.AddTransient<SearchViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<RulesViewModel>();

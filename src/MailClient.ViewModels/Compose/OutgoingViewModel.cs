@@ -128,6 +128,17 @@ public sealed partial class OutgoingViewModel : ViewModelBase
 
     private const string AlreadySent = "このメールはすでに送信されました。";
 
+    // Sends what is only being held back for the user to change their mind. For quitting the app.
+    public async Task SendHeldAsync()
+    {
+        var held = (await _outboxStore.GetUnsentAsync(CancellationToken.None))
+            .Where(a => a is { NotBefore: not null, IsBlocked: false, AttemptCount: 0 }).ToList();
+        foreach (var action in held)
+            await _outboxStore.UnblockAsync(action.Id, CancellationToken.None);
+        foreach (var accountId in held.Select(a => a.AccountId).Distinct())
+            await _outboxProcessor.ProcessAsync(accountId, CancellationToken.None);
+    }
+
     // Turns an unsent message back into a draft, so that e.g. a wrong address can be corrected.
     // null = not possible, with the reason in ErrorMessage.
     public async Task<Draft?> EditUnsentAsync(UnsentItem item)

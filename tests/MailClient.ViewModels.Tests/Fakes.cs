@@ -27,6 +27,7 @@ internal sealed class FakeMessageStore : IMessageStore
     public Task MoveAsync(Guid id, Guid folderId, CancellationToken ct) => throw new NotImplementedException();
     public Task SetServerLocationAsync(Guid id, Guid serverFolderId, uint uid, CancellationToken ct) => throw new NotImplementedException();
     public Task UpdateDateAsync(Guid messageId, DateTimeOffset date, CancellationToken ct) => throw new NotImplementedException();
+    public Task MarkDeletedAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
     public Task DeleteAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
     public Task<IReadOnlyList<LocalMessageRef>> GetRefsByServerFolderAsync(Guid folderId, CancellationToken ct) => throw new NotImplementedException();
     public Task CorrectUidsAsync(Guid serverFolderId, IReadOnlyCollection<(LocalMessageRef Message, uint Uid)> corrections, bool forgetContent, CancellationToken ct) => throw new NotImplementedException();
@@ -57,6 +58,7 @@ internal sealed class FakeMailSyncService : IMailSyncService
     public Task RefreshFlaggedFolderCountAsync(Guid accountId, CancellationToken ct) => Task.CompletedTask;
     public Task RefreshTodayFolderCountAsync(Guid accountId, CancellationToken ct) => Task.CompletedTask;
     public Task StartLiveUpdatesAsync(Guid accountId, CancellationToken ct) => Task.CompletedTask;
+    public Task EmptyFolderAsync(Guid folderId, CancellationToken ct) => Task.CompletedTask;
     public Task StopLiveUpdatesAsync(Guid accountId) => Task.CompletedTask;
 
     public event EventHandler<MessageArrivedEventArgs>? MessageArrived;

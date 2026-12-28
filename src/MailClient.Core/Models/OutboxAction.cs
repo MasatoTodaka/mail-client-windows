@@ -13,5 +13,6 @@ public sealed class OutboxAction
     public required DateTimeOffset CreatedAt { get; set; }
     public int AttemptCount { get; set; }
     public string? LastError { get; set; }
+    public DateTimeOffset? NotBefore { get; set; } // can be taken back until then
     public bool IsBlocked { get; set; } // not retried until the user asks for it
 }

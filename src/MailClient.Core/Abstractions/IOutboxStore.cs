@@ -8,6 +8,7 @@ public interface IOutboxStore
     Task<IReadOnlyList<OutboxAction>> GetPendingAsync(Guid accountId, CancellationToken ct);
     Task MarkSucceededAsync(Guid actionId, CancellationToken ct);
     Task MarkFailedAsync(Guid actionId, string error, bool isBlocked, CancellationToken ct);
+    // Lets a blocked or held-back action go ahead.
     Task UnblockAsync(Guid actionId, CancellationToken ct);
 
     // Messages of all accounts that are still waiting to be sent.

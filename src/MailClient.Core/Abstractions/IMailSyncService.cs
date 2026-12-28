@@ -22,6 +22,10 @@ public interface IMailSyncService
     // One-time-per-account: re-fetches IMAP INTERNALDATE for every already-cached message so
     // its sort date reflects actual server arrival, not the sender's Date: header. No-ops once
     // already run for this account (tracked via ISettingsStore).
+    // Deletes everything in the folder for good, right away (not through the Outbox: by the time
+    // that gets through, other messages may be in there).
+    Task EmptyFolderAsync(Guid folderId, CancellationToken ct);
+
     Task BackfillReceivedDatesAsync(Guid accountId, CancellationToken ct);
 
     // Applies a local change (message read, moved, ...) to a folder's counts and raises

@@ -23,6 +23,7 @@ public sealed class MailDbContext
         (11, "0011_compose.sql"),
         (12, "0012_trigram_search.sql"),
         (13, "0013_reply_to.sql"),
+        (14, "0014_deletion.sql"),
     ];
 
     private readonly string _connectionString;

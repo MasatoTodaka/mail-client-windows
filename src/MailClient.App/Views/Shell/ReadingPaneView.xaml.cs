@@ -406,6 +406,22 @@ public sealed partial class ReadingPaneView : UserControl
 
     private async void OnForwardClick(object sender, RoutedEventArgs e) => await OpenComposeAsync(ComposeMode.Forward);
 
+    // Left to the message list, which also takes care of confirming and undoing.
+    public event EventHandler<MailMessage>? DeleteRequested;
+    public event EventHandler<MailMessage>? ArchiveRequested;
+
+    private void OnDeleteClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedMessage is { } message)
+            DeleteRequested?.Invoke(this, message);
+    }
+
+    private void OnArchiveClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedMessage is { } message)
+            ArchiveRequested?.Invoke(this, message);
+    }
+
     private bool _isOpeningCompose;
 
     public async Task OpenComposeAsync(ComposeMode mode)

@@ -41,6 +41,21 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
+    private async void OnEditAccountClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: Account account })
+            return;
+
+        await ViewModel.SignatureSaved;
+        var dialogViewModel = App.Services.GetRequiredService<AddAccountViewModel>();
+        dialogViewModel.Edit(account);
+        if (await new AddAccountDialog(dialogViewModel) { XamlRoot = Content.XamlRoot }.ShowAsync() != ContentDialogResult.Primary)
+            return;
+
+        await ViewModel.LoadCommand.ExecuteAsync(null);
+        await ViewModel.NotifyAccountEditedAsync(account.Id);
+    }
+
     private async void OnDeleteAccountClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: Account account })

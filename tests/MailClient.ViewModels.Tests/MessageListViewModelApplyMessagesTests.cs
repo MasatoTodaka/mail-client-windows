@@ -183,7 +183,8 @@ public sealed class MessageListViewModelApplyMessagesTests
             new FakeMailSyncService(),
             new FakeUiDispatcher(),
             messageActions,
-            new FakeSenderLogoService());
+            new FakeSenderLogoService(),
+            new UndoViewModel());
     }
 
     private static void InvokeApplyMessages(

@@ -86,6 +86,9 @@ public sealed partial class MessageListView : UserControl
             ViewModel.SelectMessageCommand.Execute(result.Message);
     }
 
+    private Visibility EmptyTrashVisibility(bool isTrash, bool isSearchActive) =>
+        isTrash && !isSearchActive ? Visibility.Visible : Visibility.Collapsed;
+
     private Visibility FolderHeaderVisibility(bool isSearchActive) =>
         isSearchActive ? Visibility.Collapsed : Visibility.Visible;
 
@@ -126,10 +129,13 @@ public sealed partial class MessageListView : UserControl
         archiveItem.Click += async (_, _) => await ViewModel.ArchiveAsync(messages);
         menu.Items.Add(archiveItem);
 
+        var junkItem = new MenuFlyoutItem { Text = "迷惑メールにする" + count, IsEnabled = false };
+        menu.Items.Add(junkItem);
+
         menu.Items.Add(new MenuFlyoutSeparator());
 
         var deleteItem = new MenuFlyoutItem { Text = "削除" + count };
-        deleteItem.Click += async (_, _) => await ViewModel.DeleteAsync(messages);
+        deleteItem.Click += async (_, _) => await DeleteAsync(messages, goOn: false);
         menu.Items.Add(deleteItem);
 
         if (e.TryGetPosition(element, out var point))
@@ -137,11 +143,75 @@ public sealed partial class MessageListView : UserControl
         else
             menu.ShowAt(element);
 
-        _ = PopulateMoveSubmenuAsync(moveSubItem, messages);
+        _ = PopulateMenuAsync(moveSubItem, junkItem, deleteItem, messages, count);
     }
 
-    private async Task PopulateMoveSubmenuAsync(MenuFlyoutSubItem moveSubItem, IReadOnlyList<MailMessage> messages)
+    private bool _isAsking;
+
+    // To the trash, or for good if they are in there already. goOn: open the next message then.
+    public async Task DeleteAsync(IReadOnlyList<MailMessage> messages, bool goOn)
     {
+        if (messages.Count == 0 || _isAsking)
+            return;
+
+        Func<IReadOnlyList<MailMessage>, Task<bool>> delete = ViewModel.DeleteAsync;
+        if (await ViewModel.GetCommonUseAsync(messages) == MailFolderSpecialUse.Trash)
+        {
+            var what = messages.Count == 1 ? $"「{messages[0].Subject}」" : $"{messages.Count}件のメール";
+            if (!await ConfirmAsync("完全に削除しますか？", $"{what}をサーバーからも削除します。元に戻せません。", "完全に削除"))
+                return;
+            delete = ViewModel.DeletePermanentlyAsync;
+        }
+
+        if (goOn)
+            await RemoveAndGoOnAsync(messages, delete);
+        else
+            await delete(messages);
+    }
+
+    private async void OnEmptyTrashClick(object sender, RoutedEventArgs e)
+    {
+        if (await ConfirmAsync("ゴミ箱を空にしますか？", "ゴミ箱のメールを、ここに表示されていない古いものも含めて、サーバーからすべて削除します。元に戻せません。", "空にする"))
+            await ViewModel.EmptyTrashCommand.ExecuteAsync(null);
+    }
+
+    private async Task<bool> ConfirmAsync(string title, string text, string yes)
+    {
+        if (_isAsking)
+            return false; // only one dialog can be open
+
+        _isAsking = true;
+        try
+        {
+            return await new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = title,
+                Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = yes,
+                CloseButtonText = "キャンセル",
+                DefaultButton = ContentDialogButton.Close,
+            }.ShowAsync() == ContentDialogResult.Primary;
+        }
+        finally
+        {
+            _isAsking = false;
+        }
+    }
+
+    // What depends on the folder the messages are in, which has to be looked up first.
+    private async Task PopulateMenuAsync(
+        MenuFlyoutSubItem moveSubItem, MenuFlyoutItem junkItem, MenuFlyoutItem deleteItem, IReadOnlyList<MailMessage> messages, string count)
+    {
+        var use = await ViewModel.GetCommonUseAsync(messages);
+        if (use == MailFolderSpecialUse.Trash)
+            deleteItem.Text = "完全に削除" + count;
+        var isJunk = use == MailFolderSpecialUse.Junk;
+        if (isJunk)
+            junkItem.Text = "迷惑メールではない" + count;
+        junkItem.Click += async (_, _) => await ViewModel.SetJunkAsync(messages, !isJunk);
+        junkItem.IsEnabled = true;
+
         var targets = await ViewModel.GetMoveTargetFoldersAsync(messages);
         foreach (var target in targets)
         {

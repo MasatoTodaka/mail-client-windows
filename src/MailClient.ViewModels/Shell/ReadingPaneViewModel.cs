@@ -160,30 +160,6 @@ public sealed partial class ReadingPaneViewModel(
         MessageStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    [RelayCommand]
-    private Task DeleteAsync() => MoveToSpecialFolderAsync(MailFolderSpecialUse.Trash);
-
-    [RelayCommand]
-    private Task ArchiveAsync() => MoveToSpecialFolderAsync(MailFolderSpecialUse.Archive);
-
-    private async Task MoveToSpecialFolderAsync(MailFolderSpecialUse targetUse)
-    {
-        var message = SelectedMessage;
-        if (message is null)
-            return;
-
-        ErrorMessage = null;
-        var error = await messageActions.MoveToSpecialFolderAsync(message, targetUse, CancellationToken.None);
-        if (error is not null)
-        {
-            ErrorMessage = error;
-            return;
-        }
-
-        Close();
-        MessageStateChanged?.Invoke(this, EventArgs.Empty);
-    }
-
     public void Close()
     {
         SelectedMessage = null;

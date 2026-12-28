@@ -21,6 +21,7 @@ public sealed class OutboxProcessor(
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _gates = new();
     private readonly ConcurrentDictionary<Guid, int> _retries = new(); // consecutive ones, per account
     private readonly ConcurrentDictionary<Guid, bool> _retryScheduled = new();
+    private readonly ConcurrentDictionary<Guid, bool> _held = new(); // by action
 
     // Before trying again when the server couldn't be reached; the last one repeats.
     public TimeSpan[] RetryDelays { get; init; } =
@@ -49,6 +50,25 @@ public sealed class OutboxProcessor(
             _retries.TryRemove(accountId, out _);
         else if (_retryScheduled.TryAdd(accountId, true))
             _ = RetryLaterAsync(accountId);
+    }
+
+    // Further ahead than anything is ever held back means that the clock was changed.
+    private static bool IsHeld(OutboxAction action) =>
+        action.NotBefore - DateTimeOffset.UtcNow is { } remaining && remaining > TimeSpan.Zero && remaining < TimeSpan.FromMinutes(5);
+
+    private async Task ProcessWhenDueAsync(OutboxAction action)
+    {
+        while (IsHeld(action))
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+        _held.TryRemove(action.Id, out _);
+        try
+        {
+            await ProcessAsync(action.AccountId, CancellationToken.None);
+        }
+        catch
+        {
+            // Still queued; the next action or restart picks it up.
+        }
     }
 
     private async Task RetryLaterAsync(Guid accountId)
@@ -92,6 +112,12 @@ public sealed class OutboxProcessor(
     private async Task<bool> ProcessPendingAsync(Guid accountId, CancellationToken ct)
     {
         var pending = (await outboxStore.GetPendingAsync(accountId, ct)).Where(a => !a.IsBlocked).ToList();
+        foreach (var held in pending.Where(IsHeld).ToList())
+        {
+            pending.Remove(held);
+            if (_held.TryAdd(held.Id, true))
+                _ = ProcessWhenDueAsync(held);
+        }
         if (pending.Count == 0)
             return true;
 
@@ -279,8 +305,22 @@ public sealed class OutboxProcessor(
 
     private async Task ApplyDeleteAsync(IImapAccountClient client, OutboxAction action, CancellationToken ct)
     {
-        if (await LocateAsync(client, action, ct) is var (_, folderFullName, uid))
-            await client.DeleteAsync(folderFullName, uid, ct);
+        if (await MessageOrNullAsync(action, ct) is not { } message)
+            return;
+
+        var folderFullName = await ImapNameAsync(message.ServerFolderId, ct);
+        var uid = await client.FindUidAsync(folderFullName, message, ct);
+        if (uid is null && message.PendingServerFolderId is not null && message.MessageId is not null)
+        {
+            // The server may have moved it without us getting to know. Its UID says nothing there, so
+            // this is only safe with an id to go by.
+            folderFullName = await ImapNameAsync(message.FolderId, ct);
+            uid = await client.FindUidAsync(folderFullName, message, ct);
+        }
+        if (uid is not null)
+            await client.DeleteAsync(folderFullName, [uid.Value], ct);
+        await messageStore.DeleteAsync(message.Id, ct);
+        BodyFiles.Delete(message);
     }
 
     private static OutboxSendPayload? ReadPayload(OutboxAction action) =>

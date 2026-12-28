@@ -15,7 +15,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await using var command = connection.CreateCommand();
         // uid as a tiebreaker keeps ordering deterministic when two messages share the same
         // date down to the second (uid is server-assigned in arrival order within a folder).
-        command.CommandText = "SELECT * FROM messages WHERE folder_id = $folderId ORDER BY date DESC, uid DESC LIMIT $take OFFSET $skip;";
+        command.CommandText = "SELECT * FROM messages WHERE folder_id = $folderId AND is_deleted = 0 ORDER BY date DESC, uid DESC LIMIT $take OFFSET $skip;";
         command.Parameters.AddWithValue("$folderId", folderId.ToString());
         command.Parameters.AddWithValue("$take", take);
         command.Parameters.AddWithValue("$skip", skip);
@@ -69,7 +69,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT * FROM messages WHERE account_id = $accountId AND is_flagged = 1
+            SELECT * FROM messages WHERE account_id = $accountId AND is_flagged = 1 AND is_deleted = 0
             ORDER BY date DESC, uid DESC LIMIT $take OFFSET $skip;
             """;
         command.Parameters.AddWithValue("$accountId", accountId.ToString());
@@ -88,7 +88,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM messages WHERE account_id = $accountId AND is_flagged = 1;";
+        command.CommandText = "SELECT COUNT(*) FROM messages WHERE account_id = $accountId AND is_flagged = 1 AND is_deleted = 0;";
         command.Parameters.AddWithValue("$accountId", accountId.ToString());
         return Convert.ToInt32(await command.ExecuteScalarAsync(ct));
     }
@@ -100,7 +100,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT * FROM messages WHERE account_id = $accountId AND date >= $start AND date < $end
+            SELECT * FROM messages WHERE account_id = $accountId AND date >= $start AND date < $end AND is_deleted = 0
             ORDER BY date DESC, uid DESC LIMIT $take OFFSET $skip;
             """;
         command.Parameters.AddWithValue("$accountId", accountId.ToString());
@@ -122,7 +122,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM messages WHERE account_id = $accountId AND date >= $start AND date < $end;";
+        command.CommandText = "SELECT COUNT(*) FROM messages WHERE account_id = $accountId AND date >= $start AND date < $end AND is_deleted = 0;";
         command.Parameters.AddWithValue("$accountId", accountId.ToString());
         command.Parameters.AddWithValue("$start", start);
         command.Parameters.AddWithValue("$end", end);
@@ -148,7 +148,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT COUNT(*), SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END)
-            FROM messages WHERE folder_id = $folderId;
+            FROM messages WHERE folder_id = $folderId AND is_deleted = 0;
             """;
         command.Parameters.AddWithValue("$folderId", folderId.ToString());
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -165,7 +165,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT * FROM messages WHERE account_id = $accountId;";
+        command.CommandText = "SELECT * FROM messages WHERE account_id = $accountId AND is_deleted = 0;";
         command.Parameters.AddWithValue("$accountId", accountId.ToString());
 
         var messages = new List<MailMessage>();
@@ -325,6 +325,16 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         command.Parameters.AddWithValue("$id", id.ToString());
         await command.ExecuteNonQueryAsync(ct);
         transaction.Commit();
+    }
+
+    public async Task MarkDeletedAsync(Guid id, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE messages SET is_deleted = 1 WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id.ToString());
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     public async Task DeleteAsync(Guid id, CancellationToken ct)

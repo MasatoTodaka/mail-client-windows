@@ -48,6 +48,9 @@ public interface IMessageStore
     Task UpdateDateAsync(Guid messageId, DateTimeOffset date, CancellationToken ct);
     Task DeleteAsync(Guid id, CancellationToken ct);
 
+    // Hides a message until it has been deleted on the server, and then DeleteAsync is called.
+    Task MarkDeletedAsync(Guid id, CancellationToken ct);
+
     // Every message located in the folder on the server, including ones the user has moved away.
     Task<IReadOnlyList<LocalMessageRef>> GetRefsByServerFolderAsync(Guid folderId, CancellationToken ct);
 

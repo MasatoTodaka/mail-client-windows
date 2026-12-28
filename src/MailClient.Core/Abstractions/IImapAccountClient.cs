@@ -63,6 +63,7 @@ public interface IImapAccountClient : IDisposable
 
     // Returns the UID the message got in the destination, or null if the server doesn't tell.
     Task<uint?> MoveAsync(string imapFullName, uint uid, string destinationFullName, CancellationToken ct);
-    Task DeleteAsync(string imapFullName, uint uid, CancellationToken ct);
+    // For good, and only these.
+    Task DeleteAsync(string imapFullName, IReadOnlyCollection<uint> uids, CancellationToken ct);
     Task AppendAsync(string imapFullName, byte[] mimeMessage, CancellationToken ct);
 }

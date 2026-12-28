@@ -297,19 +297,58 @@ public sealed class MailSyncService(
         if (message is null || !await messageStore.DeleteVanishedAsync(vanished, folderId, ct))
             return false;
 
-        foreach (var path in new[] { message.BodyTextPath, message.BodyHtmlPath })
-        {
-            try
-            {
-                if (path is not null)
-                    File.Delete(path);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Only a leftover cache file.
-            }
-        }
+        BodyFiles.Delete(message);
         return true;
+    }
+
+    public async Task EmptyFolderAsync(Guid folderId, CancellationToken ct)
+    {
+        var gate = _folderGates.GetOrAdd(folderId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            var folder = await folderStore.GetByIdAsync(folderId, ct);
+            if (folder?.ImapFullName is not { } imapFullName || await accountStore.GetByIdAsync(folder.AccountId, ct) is not { } account)
+                throw new InvalidOperationException("フォルダが見つかりません。");
+            var password = credentialStore.GetImapPassword(account.Id)
+                ?? throw new ImapAuthenticationException("保存されたパスワードが見つかりません。");
+
+            using var client = imapClientFactory();
+            await client.ConnectAsync(account, password, ct);
+            await client.SelectFolderAsync(imapFullName, ct);
+            var onServer = await client.ListStatesAsync(imapFullName, ct)
+                ?? throw new InvalidOperationException("フォルダの内容を確認できませんでした。もう一度お試しください。");
+
+            // One the user has taken out of here must survive, even if the server doesn't know yet.
+            var known = await messageStore.GetRefsByServerFolderAsync(folderId, ct);
+            var doomed = onServer.Keys.ToHashSet();
+            foreach (var rescued in known.Where(m => m.IsMovePending))
+            {
+                if (await messageStore.GetByIdAsync(rescued.Id, ct) is { } message
+                    && await client.FindUidAsync(imapFullName, message, ct) is { } uid)
+                    doomed.Remove(uid);
+            }
+
+            // In portions: a server may limit the length of a command.
+            foreach (var portion in doomed.Chunk(500))
+            {
+                await client.DeleteAsync(imapFullName, portion, ct);
+                var gone = portion.ToHashSet();
+                foreach (var message in known.Where(m => !m.IsMovePending && gone.Contains(m.Uid)))
+                    await RemoveVanishedAsync(message, folderId, ct);
+            }
+            await client.DisconnectAsync();
+
+            var (total, unread) = await messageStore.GetFolderCountsAsync(folderId, ct);
+            await folderStore.UpdateCountsAsync(folderId, unread, total, ct);
+            FolderCountsChanged?.Invoke(this, new FolderCountsChangedEventArgs(folderId, unread, total));
+            await RefreshFlaggedFolderCountAsync(account.Id, ct);
+            await RefreshTodayFolderCountAsync(account.Id, ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     public async Task SyncAllFolderCountsAsync(Guid accountId, CancellationToken ct)

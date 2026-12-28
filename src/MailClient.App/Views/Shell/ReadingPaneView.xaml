@@ -70,10 +70,10 @@
                         <Button Style="{StaticResource GhostIconButtonStyle}" Command="{x:Bind ViewModel.ToggleFlagCommand}" ToolTipService.ToolTip="フラグ (Ctrl+G)" AutomationProperties.Name="フラグ">
                             <FontIcon Glyph="&#xE129;" FontSize="16" />
                         </Button>
-                        <Button Style="{StaticResource GhostIconButtonStyle}" Command="{x:Bind ViewModel.ArchiveCommand}" ToolTipService.ToolTip="アーカイブ (Ctrl+E)" AutomationProperties.Name="アーカイブ">
+                        <Button Style="{StaticResource GhostIconButtonStyle}" Click="OnArchiveClick" ToolTipService.ToolTip="アーカイブ (Ctrl+E)" AutomationProperties.Name="アーカイブ">
                             <FontIcon Glyph="&#xE7B8;" FontSize="16" />
                         </Button>
-                        <Button Style="{StaticResource GhostIconButtonStyle}" Command="{x:Bind ViewModel.DeleteCommand}" ToolTipService.ToolTip="削除 (Delete)" AutomationProperties.Name="削除">
+                        <Button Style="{StaticResource GhostIconButtonStyle}" Click="OnDeleteClick" ToolTipService.ToolTip="削除 (Delete)" AutomationProperties.Name="削除">
                             <FontIcon Glyph="&#xE74D;" FontSize="16" />
                         </Button>
                     </StackPanel>

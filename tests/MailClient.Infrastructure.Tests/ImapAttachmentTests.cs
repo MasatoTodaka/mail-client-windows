@@ -175,6 +175,18 @@ public sealed class ImapAttachmentTests
         Assert.Equal(42u, await client.MoveAsync("INBOX", 7, "Archive", default));
     }
 
+    [Fact]
+    public async Task Delete_ExpungesOnlyTheMessagesGiven()
+    {
+        using var server = new ScriptedImapServer("id@x");
+        using var client = await server.ConnectAsync();
+        await client.DeleteAsync("INBOX", [], default);
+        await client.DeleteAsync("INBOX", [7], default);
+
+        Assert.Contains(server.Commands, c => c.StartsWith("UID STORE 7 ") && c.Contains("\\Deleted"));
+        Assert.Equal(["UID EXPUNGE 7"], server.Commands.Where(c => c.Contains("EXPUNGE")));
+    }
+
     private static MailMessage Message(string messageId) => new()
     {
         Id = Guid.NewGuid(), AccountId = Guid.NewGuid(), FolderId = Guid.NewGuid(), Uid = 7, MessageId = messageId,

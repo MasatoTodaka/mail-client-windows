@@ -373,14 +373,19 @@ public sealed class ImapAccountClient : IImapAccountClient
         return (await folder.MoveToAsync(new UniqueId(uid), destination, ct))?.Id;
     }
 
-    public async Task DeleteAsync(string imapFullName, uint uid, CancellationToken ct)
+    public async Task DeleteAsync(string imapFullName, IReadOnlyCollection<uint> uids, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
         if (folder.Access != FolderAccess.ReadWrite) // FindUidAsync may have opened it read-only
             await folder.OpenAsync(FolderAccess.ReadWrite, ct);
 
-        await folder.AddFlagsAsync(new UniqueId(uid), MessageFlags.Deleted, true, ct);
-        await folder.ExpungeAsync(ct);
+        if (uids.Count == 0)
+            return; // an empty list must not end up as "everything"
+
+        // Not a plain EXPUNGE, which would also remove what another mail app has marked as deleted.
+        var ids = uids.Select(uid => new UniqueId(uid)).ToList();
+        await folder.AddFlagsAsync(ids, MessageFlags.Deleted, true, ct);
+        await folder.ExpungeAsync(ids, ct);
     }
 
     public async Task AppendAsync(string imapFullName, byte[] mimeMessage, CancellationToken ct)

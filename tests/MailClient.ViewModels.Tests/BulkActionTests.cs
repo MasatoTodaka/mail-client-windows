@@ -16,15 +16,19 @@ public sealed class BulkActionTests
     private readonly List<OutboxAction> _queued = [];
     private readonly HashSet<Guid> _failing = [];
     private readonly MessageListViewModel _viewModel;
+    private readonly UndoViewModel _undo = new();
     private TaskCompletionSource? _hold;
 
     public BulkActionTests()
     {
         var messages = Stub.Of<IMessageStore>((method, args) =>
-            method == "MoveAsync" && _failing.Contains((Guid)args[0]!) ? Task.FromException(new IOException("disk"))
+            method == "GetByIdAsync" ? Task.FromResult<MailMessage?>(null)
+            : method == "MoveAsync" && _failing.Contains((Guid)args[0]!) ? Task.FromException(new IOException("disk"))
             : method == "MoveAsync" && _hold is not null ? _hold.Task
             : Task.CompletedTask);
-        var folders = Stub.Of<IFolderStore>((_, _) => Task.FromResult<IReadOnlyList<MailFolder>>([_inbox, _trash, _other]));
+        var folders = Stub.Of<IFolderStore>((method, args) =>
+            method == "GetByIdAsync" ? Task.FromResult(new[] { _inbox, _trash, _other }.FirstOrDefault(f => f.Id == (Guid)args[0]!))
+            : Task.FromResult<IReadOnlyList<MailFolder>>([_inbox, _trash, _other]));
         var outbox = Stub.Of<IOutboxStore>((_, args) =>
         {
             _queued.Add((OutboxAction)args[0]!);
@@ -32,7 +36,7 @@ public sealed class BulkActionTests
         });
         var sync = new FakeMailSyncService();
         _viewModel = new MessageListViewModel(messages, folders, sync, new FakeUiDispatcher(),
-            new MessageActionService(messages, folders, outbox, new FakeOutboxProcessor(), sync), new FakeSenderLogoService());
+            new MessageActionService(messages, folders, outbox, new FakeOutboxProcessor(), sync), new FakeSenderLogoService(), _undo);
     }
 
     private static MailFolder Folder(string name, MailFolderSpecialUse use) => new()
@@ -92,6 +96,45 @@ public sealed class BulkActionTests
         Assert.False(await _viewModel.DeleteAsync([Message(folder: _trash)]));
         Assert.Contains("ゴミ箱", _viewModel.ErrorMessage);
         Assert.Empty(_queued);
+    }
+
+    [Fact]
+    public async Task OnlyMovesCanBeUndone()
+    {
+        await _viewModel.DeletePermanentlyAsync([Message(folder: _trash)]);
+        Assert.Equal(OutboxActionType.Delete, Assert.Single(_queued).Type);
+        Assert.False(_undo.IsVisible);
+
+        await _viewModel.DeleteAsync([Message(), Message()]);
+        Assert.Equal((true, "2件をゴミ箱に移動しました"), (_undo.IsVisible, _undo.Text));
+        await _undo.UndoCommand.ExecuteAsync(null);
+        Assert.False(_undo.IsVisible);
+        Assert.Contains("元に戻せません", _viewModel.ErrorMessage); // gone from the store meanwhile
+    }
+
+    [Fact]
+    public async Task CommonUse_IsThatOfTheFolderAllAreIn()
+    {
+        Assert.Equal(MailFolderSpecialUse.Trash, await _viewModel.GetCommonUseAsync([Message(folder: _trash), Message(folder: _trash)]));
+        Assert.Equal(MailFolderSpecialUse.None, await _viewModel.GetCommonUseAsync([Message(folder: _trash), Message()]));
+    }
+
+    [Fact]
+    public async Task AnOffer_LastsUntilItsTimeIsUp_OrTheNextOne()
+    {
+        var undone = "";
+        _undo.Offer("a", "", TimeSpan.FromMilliseconds(300), () => { undone += "a"; return Task.CompletedTask; });
+        _undo.Offer("b", "", TimeSpan.FromMinutes(1), () => { undone += "b"; return Task.CompletedTask; });
+        await Task.Delay(500);
+        Assert.True(_undo.IsVisible);
+        await _undo.UndoCommand.ExecuteAsync(null);
+        await _undo.UndoCommand.ExecuteAsync(null);
+        Assert.Equal("b", undone);
+
+        _undo.Offer("c", "", TimeSpan.FromMilliseconds(20), () => Task.CompletedTask);
+        for (var i = 0; i < 200 && _undo.IsVisible; i++)
+            await Task.Delay(25);
+        Assert.False(_undo.IsVisible);
     }
 
     [Fact]

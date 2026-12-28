@@ -66,15 +66,22 @@
                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
                                     Margin="0,8,0,0" />
                             </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
                             <Button
-                                Grid.Column="1"
+                                Click="OnEditAccountClick"
+                                Tag="{x:Bind}"
+                                ToolTipService.ToolTip="編集"
+                                AutomationProperties.Name="編集">
+                                <FontIcon Glyph="&#xE70F;" />
+                            </Button>
+                            <Button
                                 Click="OnDeleteAccountClick"
                                 Tag="{x:Bind}"
                                 ToolTipService.ToolTip="削除"
-                                VerticalAlignment="Top"
                                 AutomationProperties.Name="削除">
                                 <FontIcon Glyph="&#xE74D;" />
                             </Button>
+                            </StackPanel>
                         </Grid>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
