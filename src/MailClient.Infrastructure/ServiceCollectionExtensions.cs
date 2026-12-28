@@ -39,6 +39,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IMailSyncService, MailSyncService>();
         services.AddSingleton<IOutboxStore, OutboxRepository>();
         services.AddSingleton<IOutboxProcessor, OutboxProcessor>();
+        services.AddSingleton<IFolderManager, FolderManager>();
         services.AddSingleton<IDraftStore, DraftRepository>();
         services.AddSingleton<IContactStore, ContactRepository>();
         services.AddSingleton<ISmtpSender, SmtpSender>();
@@ -65,6 +66,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<ComposeViewModel>();
         services.AddSingleton<BodyIndexer>();
         services.AddSingleton<BodyDownloader>();
+        services.AddSingleton<IMessageTextSource>(sp => sp.GetRequiredService<BodyDownloader>());
         services.AddSingleton<OutgoingViewModel>();
         services.AddSingleton<UndoViewModel>();
         services.AddSingleton<UpdateViewModel>();

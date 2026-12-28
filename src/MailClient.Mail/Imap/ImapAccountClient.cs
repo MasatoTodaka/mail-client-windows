@@ -405,6 +405,59 @@ public sealed class ImapAccountClient : IImapAccountClient
         await folder.ExpungeAsync(ids, ct);
     }
 
+    public async Task CreateFolderAsync(string name, CancellationToken ct)
+    {
+        var root = await _client.GetFolderAsync(_client.PersonalNamespaces[0].Path, ct);
+        CheckFolderName(name, _client.PersonalNamespaces[0].DirectorySeparator);
+        var folder = await root.CreateAsync(name, true, ct)
+            ?? throw new InvalidOperationException("フォルダを作成できませんでした。");
+        try
+        {
+            await folder.SubscribeAsync(ct);
+        }
+        catch (ImapCommandException)
+        {
+            // Only matters to other mail apps, some of which show nothing but these.
+        }
+    }
+
+    private static void CheckFolderName(string name, char separator)
+    {
+        if (name.Contains(separator) || name.Any(char.IsControl))
+            throw new InvalidOperationException($"フォルダ名に「{(name.Contains(separator) ? separator : "改行など")}」は使えません。");
+    }
+
+    public async Task<(string FullName, char Separator)> RenameFolderAsync(string imapFullName, string newName, CancellationToken ct)
+    {
+        var folder = await _client.GetFolderAsync(imapFullName, ct);
+        CheckFolderName(newName, folder.DirectorySeparator);
+        var parent = folder.ParentFolder ?? await _client.GetFolderAsync(string.Empty, ct);
+        await folder.RenameAsync(parent, newName, ct);
+        return (folder.FullName, folder.DirectorySeparator);
+    }
+
+    public async Task DeleteFolderAsync(string imapFullName, string trashFullName, CancellationToken ct)
+    {
+        var folder = await _client.GetFolderAsync(imapFullName, ct);
+        if ((await folder.GetSubfoldersAsync(false, ct)).Any())
+            throw new InvalidOperationException("中に別のフォルダがあるため削除できません。先に中のフォルダを削除してください。");
+
+        var trash = await _client.GetFolderAsync(trashFullName, ct);
+        await folder.OpenAsync(FolderAccess.ReadWrite, ct);
+        if (folder.Count > 0)
+        {
+            foreach (var portion in (await folder.SearchAsync(SearchQuery.All, ct)).Chunk(500))
+                await folder.MoveToAsync(portion, trash, ct);
+            await _client.NoOpAsync(ct);
+        }
+
+        // Deleting it deletes whatever is still in it, for good.
+        if (folder.Count > 0)
+            throw new InvalidOperationException("フォルダのメールをすべてゴミ箱へ移せなかったため、フォルダは削除していません。もう一度お試しください。");
+        await folder.CloseAsync(false, ct);
+        await folder.DeleteAsync(ct);
+    }
+
     public async Task AppendAsync(string imapFullName, byte[] mimeMessage, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);

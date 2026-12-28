@@ -50,14 +50,15 @@ public sealed class UnreadBadgeTests : IAsyncLifetime
         var sync = new MailSyncService(
             accounts, _folders, _messages, credentials, new SettingsRepository(db), () => throw new InvalidOperationException());
         _actions = new MessageActionService(_messages, _folders, outbox, outboxProcessor, sync);
-        _rules = new MailRuleEngine(ruleStore, _messages, sync, outbox, outboxProcessor);
+        _rules = new MailRuleEngine(ruleStore, _messages, sync, outbox, outboxProcessor, Fake<IMessageTextSource>());
         await ruleStore.SaveAsync(new MailRule
         {
             Id = Guid.NewGuid(), AccountId = _account.Id, SubjectContains = "rule", TargetFolderId = _trash.Id,
         }, default);
 
         var sidebar = new SidebarViewModel(
-            accounts, _folders, credentials, sync, outboxProcessor, new ImmediateDispatcher(), () => throw new InvalidOperationException());
+            accounts, _folders, credentials, sync, outboxProcessor, new ImmediateDispatcher(), () => throw new InvalidOperationException(),
+            Fake<IFolderManager>());
         _node = new AccountNode(_account) { Folders = { _today, _inbox, _trash } };
         _node.RecalculateUnreadTotal();
         sidebar.Accounts.Add(_node);

@@ -57,17 +57,22 @@
                 TextWrapping="Wrap"
                 Visibility="{x:Bind TextVisibility(ViewModel.ErrorMessage), Mode=OneWay}" />
             <TextBox Header="送信者に含む文字列（任意）" Text="{x:Bind ViewModel.SenderContains, Mode=TwoWay}" />
+            <TextBox Header="宛先・Cc に含む文字列（任意）" Text="{x:Bind ViewModel.RecipientContains, Mode=TwoWay}" />
             <TextBox Header="件名に含む文字列（任意）" Text="{x:Bind ViewModel.SubjectContains, Mode=TwoWay}" />
+            <TextBox Header="本文に含む文字列（任意）" Text="{x:Bind ViewModel.BodyContains, Mode=TwoWay}" />
+            <TextBlock Text="入力した条件をすべて満たすメールが対象です。" Opacity="0.7" FontSize="12" TextWrapping="Wrap" />
             <ComboBox
                 Header="移動先フォルダ"
-                ItemsSource="{x:Bind ViewModel.FoldersForSelectedAccount}"
-                SelectedItem="{x:Bind ViewModel.SelectedTargetFolder, Mode=TwoWay}"
-                DisplayMemberPath="DisplayName"
+                ItemsSource="{x:Bind ViewModel.Targets}"
+                SelectedItem="{x:Bind ViewModel.SelectedTarget, Mode=TwoWay}"
+                DisplayMemberPath="Name"
                 HorizontalAlignment="Stretch" />
+            <CheckBox Content="既読にする" IsChecked="{x:Bind IsChecked(ViewModel.MarkRead), Mode=TwoWay, BindBack=SetMarkRead}" />
+            <CheckBox Content="フラグを付ける" IsChecked="{x:Bind IsChecked(ViewModel.MarkFlagged), Mode=TwoWay, BindBack=SetMarkFlagged}" />
             <Button Content="ルールを追加" Command="{x:Bind ViewModel.AddRuleCommand}" Margin="0,4,0,0" />
 
             <TextBlock Text="既存メールへの適用" Style="{ThemeResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
-            <TextBlock Text="ローカルに保存済みのメールに対して、上のルールを今すぐ適用します。" Opacity="0.7" TextWrapping="Wrap" />
+            <TextBlock Text="ローカルに保存済みのメールに対して、上のルールを今すぐ適用します。本文の条件は、本文を取り込み済みのメールだけが対象です。" Opacity="0.7" TextWrapping="Wrap" />
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button Content="今すぐ実行" Command="{x:Bind ViewModel.RunNowCommand}" />
                 <ProgressRing IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Width="16" Height="16" VerticalAlignment="Center" />

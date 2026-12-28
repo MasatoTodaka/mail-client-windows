@@ -67,5 +67,12 @@ public interface IImapAccountClient : IDisposable
     Task<uint?> MoveAsync(string imapFullName, uint uid, string destinationFullName, CancellationToken ct);
     // For good, and only these.
     Task DeleteAsync(string imapFullName, IReadOnlyCollection<uint> uids, CancellationToken ct);
+    Task CreateFolderAsync(string name, CancellationToken ct);
+
+    // Returns the new path, and what separates its parts.
+    Task<(string FullName, char Separator)> RenameFolderAsync(string imapFullName, string newName, CancellationToken ct);
+
+    // Moves its messages to the trash first. Throws if there are other folders in it.
+    Task DeleteFolderAsync(string imapFullName, string trashFullName, CancellationToken ct);
     Task AppendAsync(string imapFullName, byte[] mimeMessage, CancellationToken ct);
 }

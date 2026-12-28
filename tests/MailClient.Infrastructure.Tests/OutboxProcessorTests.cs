@@ -220,6 +220,35 @@ public sealed class OutboxProcessorTests : IDisposable
     }
 
     [Fact]
+    public async Task AScheduledMessage_WaitsForItsTime_EvenIfTheAppIsClosedMeanwhile()
+    {
+        var smtp = new Sender(_ => null);
+        var (processor, outbox, _, account, _) = await CreateAsync(smtp, () => true, []);
+        var first = Assert.Single(await outbox.GetUnsentAsync(default));
+        async Task ScheduleAsync(DateTimeOffset time)
+        {
+            await outbox.MarkSucceededAsync(first.Id, default);
+            (first.NotBefore, first.IsScheduled) = (time, true);
+            await outbox.EnqueueAsync(first, default);
+        }
+
+        await ScheduleAsync(DateTimeOffset.UtcNow.AddDays(3));
+        await processor.ProcessAsync(account.Id, default);
+        var outgoing = new MailClient.ViewModels.Compose.OutgoingViewModel(
+            outbox, processor, new DraftRepository(new MailDbContext(Path.Combine(_root, "test.db"))), new MailClient.Core.AppDataPaths(_root),
+            MovedMessageTests.Stub.Of<IUiDispatcher>((_, _) => null));
+        await outgoing.SendHeldAsync();
+        await outgoing.RefreshAsync();
+        Assert.Equal(0, smtp.Attempts);
+        Assert.Equal((0, "今すぐ送信"), (outgoing.FailedCount, outgoing.Unsent.Single().SendText));
+        Assert.Contains("に送信します", outgoing.Unsent.Single().Status);
+
+        await ScheduleAsync(DateTimeOffset.UtcNow.AddDays(-1));
+        await outgoing.ResumeAsync();
+        Assert.Equal(1, smtp.Attempts);
+    }
+
+    [Fact]
     public async Task AHeldBackMessage_CanBeTakenBack_OrSentAtOnce()
     {
         foreach (var takeBack in new[] { true, false })

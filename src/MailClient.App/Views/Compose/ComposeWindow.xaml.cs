@@ -31,7 +31,7 @@ public sealed partial class ComposeWindow : Window
 
             if (ViewModel.QueuedAction is { } action)
                 App.Services.GetRequiredService<UndoViewModel>().Offer(
-                    "メールを送信します", "取り消す", ComposeViewModel.SendDelay, () => TakeBackAsync(action));
+                    action.IsScheduled ? $"{SendTimes.Describe(action.NotBefore!.Value)} に送信します" : "メールを送信します", "取り消す", ComposeViewModel.SendDelay, () => TakeBackAsync(action));
             Close();
         };
 
@@ -85,6 +85,34 @@ public sealed partial class ComposeWindow : Window
         {
             deferral.Complete();
         }
+    }
+
+    private void OnScheduleOpening(object sender, object e)
+    {
+        SuggestedTimes.Children.Clear();
+        foreach (var suggestion in SendTimes.Suggest(DateTime.Now))
+        {
+            var button = new Button { Content = suggestion.Text, HorizontalAlignment = HorizontalAlignment.Stretch };
+            button.Click += (_, _) => Schedule(suggestion.Time);
+            SuggestedTimes.Children.Add(button);
+        }
+
+        var next = DateTime.Now.AddHours(1);
+        ScheduleDate.MinDate = DateTimeOffset.Now.Date;
+        ScheduleDate.Date = new DateTimeOffset(next.Date);
+        ScheduleTime.Time = TimeSpan.FromHours(next.Hour);
+    }
+
+    private void OnScheduleClick(object sender, RoutedEventArgs e)
+    {
+        if (ScheduleDate.Date is { } date)
+            Schedule(new DateTimeOffset(date.LocalDateTime.Date + ScheduleTime.Time));
+    }
+
+    private void Schedule(DateTimeOffset time)
+    {
+        ScheduleFlyout.Hide();
+        ViewModel.ScheduleCommand.Execute(time);
     }
 
     private static async Task TakeBackAsync(OutboxAction action)

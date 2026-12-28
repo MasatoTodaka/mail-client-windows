@@ -62,6 +62,6 @@ public sealed partial class BodyIndexer(IMessageStore messageStore, ISearchIndex
         }
     }
 
-    private static async Task<string?> ReadAsync(string? path, CancellationToken ct) =>
+    internal static async Task<string?> ReadAsync(string? path, CancellationToken ct) =>
         path is not null && File.Exists(path) ? await File.ReadAllTextAsync(path, ct) : null;
 }

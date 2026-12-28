@@ -22,7 +22,7 @@
                 TextWrapping="Wrap"
                 Visibility="{x:Bind TextVisibility(ErrorText.Text), Mode=OneWay}" />
 
-            <TextBlock Text="未送信" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <TextBlock Text="未送信・送信予約" Style="{ThemeResource SubtitleTextBlockStyle}" />
             <TextBlock
                 Text="未送信のメールはありません。"
                 Foreground="{ThemeResource TextSecondaryBrush}"
@@ -42,7 +42,7 @@
                                 <TextBlock Text="{x:Bind compose:OutgoingText.Recipients(Recipients)}" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Text="{x:Bind Status}" Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" />
                             </StackPanel>
-                            <Button Grid.Column="1" Content="再送" Tag="{x:Bind}" Click="OnRetryClick" VerticalAlignment="Top" />
+                            <Button Grid.Column="1" Content="{x:Bind SendText}" Tag="{x:Bind}" Click="OnRetryClick" VerticalAlignment="Top" />
                             <Button Grid.Column="2" Content="編集" Tag="{x:Bind}" Click="OnEditUnsentClick" VerticalAlignment="Top" />
                             <Button Grid.Column="3" Tag="{x:Bind}" Click="OnDeleteUnsentClick" VerticalAlignment="Top" ToolTipService.ToolTip="送信を取り消して削除" AutomationProperties.Name="送信を取り消して削除">
                                 <FontIcon Glyph="&#xE74D;" FontSize="14" />

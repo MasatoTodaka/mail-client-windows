@@ -8,7 +8,7 @@ namespace MailClient.ViewModels.Search;
 
 // Loads the text of messages that haven't been opened yet, a little at a time, so that a search
 // finds them. Attachments and pictures are left for when the message is opened.
-public sealed class BodyDownloader
+public sealed class BodyDownloader : IMessageTextSource
 {
     private const int MaxFailures = 3; // in a row
 
@@ -118,6 +118,31 @@ public sealed class BodyDownloader
         // Rather the connection, then.
         if (failures >= MaxFailures)
             _failed.Clear();
+    }
+
+    public async Task<string?> GetTextAsync(MailMessage message, bool download, CancellationToken ct)
+    {
+        try
+        {
+            var stored = await _messageStore.GetByIdAsync(message.Id, ct);
+            if (stored is { IsBodyDownloaded: false } && download
+                && await _accountStore.GetByIdAsync(message.AccountId, ct) is { } account
+                && _credentialStore.GetImapPassword(account.Id) is { } password)
+            {
+                using var client = _imapClientFactory();
+                await client.ConnectAsync(account, password, ct);
+                await DownloadAsync(client, message.Id, ct);
+                await client.DisconnectAsync();
+                stored = await _messageStore.GetByIdAsync(message.Id, ct);
+            }
+            return stored is { IsBodyDownloaded: true }
+                ? BodyIndexer.ToSearchText(await BodyIndexer.ReadAsync(stored.BodyTextPath, ct), await BodyIndexer.ReadAsync(stored.BodyHtmlPath, ct))
+                : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     private async Task DownloadAsync(IImapAccountClient client, Guid id, CancellationToken ct)

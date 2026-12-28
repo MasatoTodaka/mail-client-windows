@@ -118,7 +118,7 @@
             <TextBlock Text="1日に1回、配布元の GitHub に最新のバージョンを確認します。" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" FontSize="12" />
 
             <TextBlock Text="仕分けルール" Style="{ThemeResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
-            <TextBlock Text="送信者や件名の条件でメールを自動的にフォルダへ振り分けます。" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+            <TextBlock Text="送信者・宛先・件名・本文の条件で、メールを自動的にフォルダへ振り分けたり、既読やフラグを付けたりします。" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
             <Button Content="仕分けルールを管理..." Click="OnManageRulesClick" HorizontalAlignment="Left" />
 
         </StackPanel>
