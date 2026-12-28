@@ -7,6 +7,7 @@ using MailClient.Core;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
 using MailClient.ViewModels.Common;
+using MailClient.ViewModels.Shell;
 using MimeKit;
 
 namespace MailClient.ViewModels.Compose;
@@ -69,6 +70,39 @@ public sealed partial class ComposeViewModel(
     [ObservableProperty]
     private string _body = string.Empty;
 
+    // null = without formatting, in which case Body is the message. As the editor gives it, that is,
+    // only fit to be saved or sent once cleaned.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFormatted))]
+    private string? _htmlBody;
+
+    public bool IsFormatted => HtmlBody is not null;
+
+    // Gets the latest from the editor, which otherwise follows with a little delay.
+    public Func<Task>? UpdateFromEditor { get; set; }
+
+    // HtmlBody was changed by other means than the editor.
+    public event EventHandler? EditorOutdated;
+
+    public void StartFormatting()
+    {
+        var isUntouched = !HasChanges;
+        HtmlBody ??= RichText.FromText(Body, _signatureBlock);
+        if (isUntouched)
+            _untouched = Snapshot();
+    }
+
+    public async Task StopFormattingAsync()
+    {
+        if (UpdateFromEditor is { } update)
+            await update();
+        Body = await GetTextAsync();
+        HtmlBody = null;
+    }
+
+    private async Task<string> GetTextAsync() =>
+        HtmlBody is { } html ? await Task.Run(() => HtmlToText.Convert(html)) : Body.ReplaceLineEndings("\n");
+
     [ObservableProperty]
     private bool _isQueued;
 
@@ -99,6 +133,12 @@ public sealed partial class ComposeViewModel(
         if (value is null)
             return;
 
+        if (IsFormatted)
+        {
+            _ = ChangeFormattedAccountAsync(value);
+            return;
+        }
+
         var isUntouched = _untouched is null || !HasChanges;
         _accountId = value.Id;
         var body = Body.ReplaceLineEndings("\n");
@@ -108,6 +148,31 @@ public sealed partial class ComposeViewModel(
         _signatureBlock = signatureBlock;
         if (isUntouched)
             _untouched = Snapshot();
+    }
+
+    private async Task ChangeFormattedAccountAsync(Account account)
+    {
+        _accountId = account.Id;
+        try
+        {
+            if (UpdateFromEditor is { } update)
+                await update();
+        }
+        catch
+        {
+            return; // only the signature stays as it was
+        }
+        if (HtmlBody is not { } html || _accountId != account.Id)
+            return;
+
+        var isUntouched = !HasChanges;
+        var signatureBlock = SignatureBlock(account.Signature);
+        HtmlBody = RichText.ReplaceSignature(html, _signatureBlock, signatureBlock);
+        _signatureBlock = signatureBlock;
+        if (isUntouched)
+            _untouched = Snapshot();
+        if (HtmlBody != html)
+            EditorOutdated?.Invoke(this, EventArgs.Empty);
     }
 
     // Leaves an empty line to start writing in above it.
@@ -181,6 +246,7 @@ public sealed partial class ComposeViewModel(
         _reply = draft.Reply;
         _isOpenedDraft = _isDraftSaved = true;
         (To, Cc, Bcc, Subject, Body) = (draft.To, draft.Cc, draft.Bcc, draft.Subject, draft.Body);
+        HtmlBody = draft.HtmlBody is null ? null : RichText.Clean(draft.HtmlBody);
         IsBccVisible = Bcc.Length > 0;
 
         foreach (var saved in draft.Attachments)
@@ -201,12 +267,12 @@ public sealed partial class ComposeViewModel(
 
     // An edited TextBox separates lines with a bare CR, which is no change by itself.
     private string Snapshot() => string.Join('\0',
-        [To, Cc, Bcc, Subject, Body.ReplaceLineEndings("\n"), .. Attachments.Select(a => a.Path ?? a.FileName)]);
+        [To, Cc, Bcc, Subject, HtmlBody ?? Body.ReplaceLineEndings("\n"), .. Attachments.Select(a => a.Path ?? a.FileName)]);
 
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (e.PropertyName is nameof(To) or nameof(Cc) or nameof(Bcc) or nameof(Subject) or nameof(Body) or nameof(TotalAttachmentBytes))
+        if (e.PropertyName is nameof(To) or nameof(Cc) or nameof(Bcc) or nameof(Subject) or nameof(Body) or nameof(HtmlBody) or nameof(TotalAttachmentBytes))
             _ = AutoSaveAsync();
     }
 
@@ -238,6 +304,7 @@ public sealed partial class ComposeViewModel(
             if (_isFinished)
                 return;
 
+            var (html, text) = (HtmlBody, await GetTextAsync());
             await draftStore.SaveAsync(new Draft
             {
                 Id = _draftId,
@@ -246,7 +313,8 @@ public sealed partial class ComposeViewModel(
                 Cc = Cc,
                 Bcc = Bcc,
                 Subject = Subject,
-                Body = Body.ReplaceLineEndings("\n"),
+                Body = text,
+                HtmlBody = html is null ? null : await Task.Run(() => RichText.Clean(html)),
                 Attachments = Attachments.Select(a => new DraftAttachment(a.FileName, a.ContentType, a.Path)).ToList(),
                 Reply = _reply,
                 UpdatedAt = DateTimeOffset.UtcNow,
@@ -421,6 +489,8 @@ public sealed partial class ComposeViewModel(
         IsBusy = true;
         try
         {
+            if (UpdateFromEditor is { } update)
+                await update();
             if (!_forwardedAttachments.IsCompleted)
             {
                 await _forwardedAttachments;
@@ -434,9 +504,10 @@ public sealed partial class ComposeViewModel(
                 ErrorMessage = $"「{failed.FileName}」は取得できていないため送信できません。添付から外すか、もう一度転送してください。";
                 return;
             }
-            if (attachments.Sum(a => a.Size) > MaxAttachmentBytes)
+            var html = HtmlBody;
+            if (attachments.Sum(a => a.Size) + (html is null ? 0 : RichText.PictureBytes(html)) > MaxAttachmentBytes)
             {
-                ErrorMessage = $"添付ファイルが大きすぎます。{SizeLimitMessage}";
+                ErrorMessage = $"{(html is null ? "添付ファイル" : "添付ファイルと本文の画像")}が大きすぎます。{SizeLimitMessage}";
                 return;
             }
 
@@ -459,7 +530,7 @@ public sealed partial class ComposeViewModel(
             var emlPath = Path.Combine(appDataPaths.OutboxDirectory, $"{actionId}.eml");
             await Task.Run(async () => // encoding megabytes would freeze the window
             {
-                mimeMessage.Body = await BuildBodyAsync(body, attachments);
+                mimeMessage.Body = await BuildBodyAsync(body, html, attachments);
                 await using var stream = File.Create(emlPath);
                 await mimeMessage.WriteToAsync(stream);
             });
@@ -519,9 +590,11 @@ public sealed partial class ComposeViewModel(
         }
     }
 
-    private static async Task<MimeEntity> BuildBodyAsync(string body, IReadOnlyList<ComposeAttachment> attachments)
+    private static async Task<MimeEntity> BuildBodyAsync(string body, string? html, IReadOnlyList<ComposeAttachment> attachments)
     {
         var builder = new BodyBuilder { TextBody = body };
+        if (html is not null)
+            RichText.Apply(builder, html);
         foreach (var attachment in attachments)
         {
             var contentType = ContentType.TryParse(attachment.ContentType, out var parsed)

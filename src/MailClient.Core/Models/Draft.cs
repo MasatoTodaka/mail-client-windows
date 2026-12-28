@@ -10,6 +10,7 @@ public sealed record Draft
     public string Bcc { get; init; } = string.Empty;
     public string Subject { get; init; } = string.Empty;
     public string Body { get; init; } = string.Empty;
+    public string? HtmlBody { get; init; } // null = without formatting; Body has the text either way
     public IReadOnlyList<DraftAttachment> Attachments { get; init; } = [];
     public ReplyContext? Reply { get; init; }
     public DateTimeOffset UpdatedAt { get; init; }

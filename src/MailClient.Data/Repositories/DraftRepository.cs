@@ -14,7 +14,7 @@ public sealed class DraftRepository(MailDbContext db) : IDraftStore
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, account_id, to_text, cc_text, subject, body, attachments_json,
-                answers_message_id, in_reply_to, references_header, updated_at, bcc_text
+                answers_message_id, in_reply_to, references_header, updated_at, bcc_text, html_body
             FROM drafts ORDER BY updated_at DESC;
             """;
 
@@ -32,6 +32,7 @@ public sealed class DraftRepository(MailDbContext db) : IDraftStore
                 Bcc = reader.GetString(11),
                 Subject = reader.GetString(4),
                 Body = reader.GetString(5),
+                HtmlBody = reader["html_body"] as string,
                 Attachments = JsonSerializer.Deserialize<List<DraftAttachment>>(reader.GetString(6)) ?? [],
                 Reply = answers is null && inReplyTo is null
                     ? null
@@ -50,10 +51,10 @@ public sealed class DraftRepository(MailDbContext db) : IDraftStore
         command.CommandText = """
             INSERT OR REPLACE INTO drafts (
                 id, account_id, to_text, cc_text, subject, body, attachments_json,
-                answers_message_id, in_reply_to, references_header, updated_at, bcc_text)
+                answers_message_id, in_reply_to, references_header, updated_at, bcc_text, html_body)
             VALUES (
                 $id, $accountId, $to, $cc, $subject, $body, $attachments,
-                $answers, $inReplyTo, $references, $updatedAt, $bcc);
+                $answers, $inReplyTo, $references, $updatedAt, $bcc, $htmlBody);
             """;
         command.Parameters.AddWithValue("$id", draft.Id.ToString());
         command.Parameters.AddWithValue("$accountId", draft.AccountId.ToString());
@@ -62,6 +63,7 @@ public sealed class DraftRepository(MailDbContext db) : IDraftStore
         command.Parameters.AddWithValue("$bcc", draft.Bcc);
         command.Parameters.AddWithValue("$subject", draft.Subject);
         command.Parameters.AddWithValue("$body", draft.Body);
+        command.Parameters.AddWithValue("$htmlBody", (object?)draft.HtmlBody ?? DBNull.Value);
         command.Parameters.AddWithValue("$attachments", JsonSerializer.Serialize(draft.Attachments));
         command.Parameters.AddWithValue("$answers", (object?)draft.Reply?.AnswersMessageId?.ToString() ?? DBNull.Value);
         command.Parameters.AddWithValue("$inReplyTo", (object?)draft.Reply?.InReplyTo ?? DBNull.Value);

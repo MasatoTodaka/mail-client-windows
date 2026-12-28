@@ -88,24 +88,31 @@ public sealed class UnifiedInboxTests : IDisposable
     [Fact]
     public async Task ExistingRules_SurviveTheUpdate()
     {
-        await _db.MigrateAsync();
-        var inbox = await AddAccountAsync();
+        Guid account = Guid.NewGuid(), folder = Guid.NewGuid();
         await using (var connection = _db.CreateConnection())
         {
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
-            var old = await ScriptAsync("0006_mail_rules.sql");
+            var before = typeof(MailDbContext).Assembly.GetManifestResourceNames().Where(n => n.EndsWith(".sql")).Order(StringComparer.Ordinal).Take(16);
+            foreach (var name in before)
+            {
+                command.CommandText = await ScriptAsync(name);
+                await command.ExecuteNonQueryAsync();
+            }
             command.CommandText = $"""
-                DROP TABLE mail_rules; ALTER TABLE outbox_actions DROP COLUMN is_scheduled; {old}
-                INSERT INTO mail_rules VALUES ('{Guid.NewGuid()}', '{inbox.AccountId}', 's', NULL, '{inbox.Id}', 4);
+                INSERT INTO accounts (id, display_name, email_address, imap_host, imap_port, imap_security, imap_username,
+                    smtp_host, smtp_port, smtp_security, smtp_username, is_enabled, sort_order)
+                VALUES ('{account}', '', '', '', 1, 0, '', '', 1, 0, '', 1, 0);
+                INSERT INTO folders (id, account_id, imap_full_name, display_name) VALUES ('{folder}', '{account}', 'F', 'F');
+                INSERT INTO mail_rules VALUES ('{Guid.NewGuid()}', '{account}', 's', NULL, '{folder}', 4);
                 PRAGMA user_version = 16;
                 """;
             await command.ExecuteNonQueryAsync();
         }
         await _db.MigrateAsync();
 
-        var rule = Assert.Single(await new MailRuleRepository(_db).GetByAccountAsync(inbox.AccountId, default));
-        Assert.Equal(("s", null, inbox.Id, 4, false), (rule.SenderContains, rule.SubjectContains, rule.TargetFolderId, rule.SortOrder, rule.MarkRead));
+        var rule = Assert.Single(await new MailRuleRepository(_db).GetByAccountAsync(account, default));
+        Assert.Equal(("s", null, folder, 4, false), (rule.SenderContains, rule.SubjectContains, rule.TargetFolderId, rule.SortOrder, rule.MarkRead));
     }
 
     [Fact]

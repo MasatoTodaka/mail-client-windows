@@ -35,6 +35,9 @@ public sealed partial class ComposeWindow : Window
             Close();
         };
 
+        if (ViewModel.IsFormatted)
+            ShowEditor();
+
         // Also when a text box has already turned the files down.
         RootGrid.AddHandler(UIElement.DragOverEvent, new DragEventHandler(OnDragOver), handledEventsToo: true);
         RootGrid.AddHandler(UIElement.DropEvent, new DragEventHandler(OnDrop), handledEventsToo: true);
@@ -45,7 +48,53 @@ public sealed partial class ComposeWindow : Window
             e.Cancel = true;
             await CloseAfterAskingAsync();
         };
+        Closed += (_, _) => _editor?.Close();
         Closed += async (_, _) => await App.Services.GetRequiredService<OutgoingViewModel>().RefreshAsync();
+    }
+
+    private RichTextEditor? _editor;
+
+    private async void ShowEditor()
+    {
+        _editor = new RichTextEditor(ViewModel);
+        EditorHost.Children.Add(_editor);
+        await _editor.StartAsync();
+    }
+
+    private string FormattingText(bool isFormatted) => isFormatted ? "書式を使わない" : "書式を使う";
+
+    private async void OnFormattingClick(object sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.IsFormatted)
+        {
+            ViewModel.StartFormatting();
+            ShowEditor();
+            return;
+        }
+
+        try
+        {
+            var answer = await new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot,
+                Title = "書式をなくしますか？",
+                Content = "太字などの書式と、本文に入れた画像はなくなります。",
+                PrimaryButtonText = "書式をなくす",
+                CloseButtonText = "キャンセル",
+                DefaultButton = ContentDialogButton.Close,
+            }.ShowAsync();
+            if (answer != ContentDialogResult.Primary)
+                return;
+
+            await ViewModel.StopFormattingAsync();
+            _editor?.Close();
+            _editor = null;
+            EditorHost.Children.Clear();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = $"書式をなくせませんでした: {ex.Message}";
+        }
     }
 
     private void OnShowBccClick(object sender, RoutedEventArgs e) => ViewModel.IsBccVisible = true;
@@ -162,6 +211,15 @@ public sealed partial class ComposeWindow : Window
         _isAsking = true;
         try
         {
+            try
+            {
+                if (ViewModel.UpdateFromEditor is { } update)
+                    await update();
+            }
+            catch
+            {
+                // The editor doesn't answer; what it last reported will have to do.
+            }
             if (!ViewModel.HasChanges)
             {
                 await ViewModel.CloseUnchangedAsync();

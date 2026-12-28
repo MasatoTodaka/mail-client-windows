@@ -57,6 +57,79 @@ public sealed class ComposeDraftTests : IDisposable
         OutboxStore(), new FakeOutboxProcessor(), new AppDataPaths(_root), DraftStore(),
         Stub.Of<IContactStore>((_, _) => Task.FromResult<IReadOnlyList<Contact>>([])));
 
+    private const string Png = "data:image/png;base64,iVBORw0KGgo=";
+
+    [Fact]
+    public async Task AFormattedMessage_CarriesItsPictures_AndCanBeTakenBack()
+    {
+        var viewModel = NewViewModel();
+        await viewModel.PrepareNewAsync(_first.Id);
+        viewModel.StartFormatting();
+        Assert.False(viewModel.HasChanges);
+        viewModel.To = "a@x";
+        viewModel.UpdateFromEditor = () =>
+        {
+            viewModel.HtmlBody = $"<div>a <b onclick=\"x()\">bold</b> <a href=\"https://x.test/\">link</a></div><div><img src=\"{Png}\"></div>"
+                + "<img src=\"https://x.test/t.png\"><script>x()</script>";
+            return Task.CompletedTask;
+        };
+        await viewModel.SendCommand.ExecuteAsync(null);
+        Assert.Null(viewModel.ErrorMessage);
+
+        var message = await MimeMessage.LoadAsync(JsonSerializer.Deserialize<OutboxSendPayload>(_queued[0].PayloadJson!)!.EmlFilePath);
+        Assert.Equal("a bold link <https://x.test/>", message.TextBody.Trim());
+        var picture = Assert.Single(message.BodyParts.OfType<MimePart>(), p => p.ContentType.IsMimeType("image", "png"));
+        Assert.Contains($"cid:{picture.ContentId}", message.HtmlBody);
+        Assert.DoesNotContain("x()", message.HtmlBody);
+        Assert.DoesNotContain("t.png", message.HtmlBody);
+        Assert.Empty(message.Attachments);
+
+        var outgoing = new OutgoingViewModel(OutboxStore(), new FakeOutboxProcessor(), DraftStore(), new AppDataPaths(_root), new FakeUiDispatcher());
+        await outgoing.RefreshAsync();
+        var html = RichText.FromMessage(message)!;
+        Assert.Equal($"<div>a <b>bold</b> <a href=\"https://x.test/\">link</a></div><div><img src=\"{Png}\"></div>", html);
+        Assert.Equal(html, RichText.Clean(html));
+    }
+
+    [Fact]
+    public async Task AFormattedMessage_KeepsQuotes_AndFollowsTheAccount()
+    {
+        var viewModel = NewViewModel();
+        await viewModel.PrepareNewAsync(_first.Id);
+        viewModel.Body = "a  <b>\n\n> q\n> > r" + viewModel.Body;
+        var text = viewModel.Body;
+        viewModel.StartFormatting();
+        Assert.Contains("a &nbsp;&lt;b&gt;", viewModel.HtmlBody);
+        Assert.Contains("<blockquote><div>q</div><blockquote><div>r</div></blockquote></blockquote>", viewModel.HtmlBody);
+
+        var outdated = 0;
+        viewModel.EditorOutdated += (_, _) => outdated++;
+        viewModel.SelectedAccount = _second;
+        Assert.DoesNotContain("山田", viewModel.HtmlBody);
+        viewModel.SelectedAccount = _first;
+        Assert.Contains("山田", viewModel.HtmlBody);
+        Assert.Equal(2, outdated);
+
+        await viewModel.SaveDraftAsync();
+        var draft = Assert.Single(_drafts.Values);
+        var opened = NewViewModel();
+        opened.Open(draft);
+        Assert.Equal((viewModel.HtmlBody, false), (opened.HtmlBody, opened.HasChanges));
+
+        await opened.StopFormattingAsync();
+        Assert.False(opened.IsFormatted);
+        Assert.Equal(text.Replace("  ", " ").Split('\n').Where(l => l.Length > 0), opened.Body.Split('\n').Where(l => l.Trim(' ', '>').Length > 0));
+    }
+
+    [Fact]
+    public void PastedContent_IsReducedToWhatBelongsInAMessage()
+    {
+        Assert.Equal("<p style=\"color: red\">a<b>c</b></p>", RichText.Clean(
+            "<style>x{}</style><o:p><p class=\"Mso\" style=\"color: red\" onfocus=\"x\">a<custom><b style=\"background:url(//x)\">c</b></custom></p></o:p><!--x--><iframe src=\"//x\"></iframe>"));
+        Assert.Equal("<a>x</a>", RichText.Clean("<a href=\"java&#115;cript:x()\">x</a>"));
+        Assert.Equal("", RichText.Clean("<img src=\"data:image/svg+xml;base64,AAAA\">"));
+    }
+
     [Fact]
     public async Task ATimeToSendAt_CanBeChosen()
     {
