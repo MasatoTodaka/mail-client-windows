@@ -42,12 +42,12 @@ public sealed class AccountRepository(MailDbContext db) : IAccountStore
                 id, display_name, email_address,
                 imap_host, imap_port, imap_security, imap_username,
                 smtp_host, smtp_port, smtp_security, smtp_username,
-                is_enabled, sort_order, signature)
+                is_enabled, sort_order, signature, sign_in)
             VALUES (
                 $id, $displayName, $email,
                 $imapHost, $imapPort, $imapSecurity, $imapUsername,
                 $smtpHost, $smtpPort, $smtpSecurity, $smtpUsername,
-                $isEnabled, $sortOrder, $signature)
+                $isEnabled, $sortOrder, $signature, $signIn)
             ON CONFLICT(id) DO UPDATE SET
                 display_name = excluded.display_name,
                 email_address = excluded.email_address,
@@ -61,7 +61,8 @@ public sealed class AccountRepository(MailDbContext db) : IAccountStore
                 smtp_username = excluded.smtp_username,
                 is_enabled = excluded.is_enabled,
                 sort_order = excluded.sort_order,
-                signature = excluded.signature;
+                signature = excluded.signature,
+                sign_in = excluded.sign_in;
             """;
         command.Parameters.AddWithValue("$id", account.Id.ToString());
         command.Parameters.AddWithValue("$displayName", account.DisplayName);
@@ -77,6 +78,7 @@ public sealed class AccountRepository(MailDbContext db) : IAccountStore
         command.Parameters.AddWithValue("$isEnabled", account.IsEnabled);
         command.Parameters.AddWithValue("$sortOrder", account.SortOrder);
         command.Parameters.AddWithValue("$signature", (object?)account.Signature ?? DBNull.Value);
+        command.Parameters.AddWithValue("$signIn", (int)account.SignIn);
         await command.ExecuteNonQueryAsync(ct);
     }
 
@@ -104,6 +106,7 @@ public sealed class AccountRepository(MailDbContext db) : IAccountStore
         SmtpSecurity = (SecurityMode)reader.GetInt64(reader.GetOrdinal("smtp_security")),
         SmtpUsername = reader.GetString(reader.GetOrdinal("smtp_username")),
         IsEnabled = reader.GetInt64(reader.GetOrdinal("is_enabled")) != 0,
+        SignIn = (SignInMethod)reader.GetInt64(reader.GetOrdinal("sign_in")),
         Signature = reader["signature"] as string,
         SortOrder = (int)reader.GetInt64(reader.GetOrdinal("sort_order")),
     };

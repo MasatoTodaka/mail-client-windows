@@ -33,6 +33,10 @@ public interface ISettingsStore
     Task<string?> GetSkippedVersionAsync(CancellationToken ct); // the user doesn't want to hear about it again
     Task SetSkippedVersionAsync(string version, CancellationToken ct);
 
+    // What this app is registered as with Google or Microsoft, which signing in there requires.
+    Task<string?> GetSignInClientIdAsync(SignInMethod provider, CancellationToken ct);
+    Task SetSignInClientIdAsync(SignInMethod provider, string clientId, CancellationToken ct);
+
     // Senders whose remote images are loaded without asking.
     Task<IReadOnlyList<string>> GetImageSendersAsync(CancellationToken ct);
     Task SetImageSenderAsync(string address, bool isAllowed, CancellationToken ct);

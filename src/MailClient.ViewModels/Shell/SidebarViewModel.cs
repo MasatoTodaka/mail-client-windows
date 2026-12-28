@@ -301,6 +301,7 @@ public sealed partial class SidebarViewModel : ViewModelBase
 
     private static string DescribeError(Exception ex) => ex switch
     {
+        ImapAuthenticationException { InnerException: SignInRequiredException } signIn => signIn.Message,
         ImapAuthenticationException => "認証に失敗しました。ユーザー名またはパスワードを確認してください。",
         ImapConnectionException connEx => $"サーバーに接続できませんでした: {connEx.Message}",
         _ => $"接続エラー: {ex.Message}",

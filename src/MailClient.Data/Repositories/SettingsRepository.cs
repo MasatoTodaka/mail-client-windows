@@ -54,6 +54,11 @@ public sealed class SettingsRepository(MailDbContext db) : ISettingsStore
 
     public Task SetSkippedVersionAsync(string version, CancellationToken ct) => SetAsync("skipped_version", version, ct);
 
+    public Task<string?> GetSignInClientIdAsync(SignInMethod provider, CancellationToken ct) => GetAsync($"sign_in_client_id:{provider}", ct);
+
+    public Task SetSignInClientIdAsync(SignInMethod provider, string clientId, CancellationToken ct) =>
+        SetAsync($"sign_in_client_id:{provider}", clientId, ct);
+
     private const string ImageSenderPrefix = "images_from:";
 
     public async Task<IReadOnlyList<string>> GetImageSendersAsync(CancellationToken ct)

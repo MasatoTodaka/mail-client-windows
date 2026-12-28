@@ -5,6 +5,7 @@ using MailClient.Data.Repositories;
 using MailClient.Data.Search;
 using MailClient.Mail.Imap;
 using MailClient.Mail.Rules;
+using MailClient.Mail.SignIn;
 using MailClient.Mail.Smtp;
 using MailClient.Mail.Sync;
 using MailClient.ViewModels.AccountSetup;
@@ -42,6 +43,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IFolderManager, FolderManager>();
         services.AddSingleton<IDraftStore, DraftRepository>();
         services.AddSingleton<IContactStore, ContactRepository>();
+        services.AddSingleton(sp => new ProviderSignIn(sp.GetRequiredService<ICredentialStore>(), sp.GetRequiredService<ISettingsStore>()));
+        services.AddSingleton<IAccessTokenSource>(sp => sp.GetRequiredService<ProviderSignIn>());
+        services.AddSingleton<IProviderSignIn>(sp => sp.GetRequiredService<ProviderSignIn>());
         services.AddSingleton<ISmtpSender, SmtpSender>();
         services.AddSingleton<ISearchIndex, FtsSearchIndex>();
         services.AddSingleton<ISettingsStore, SettingsRepository>();

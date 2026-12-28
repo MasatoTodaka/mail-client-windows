@@ -20,6 +20,22 @@
                 TextWrapping="Wrap"
                 Visibility="{x:Bind ErrorMessageVisibility(ViewModel.ErrorMessage), Mode=OneWay}" />
 
+            <TextBlock Text="Gmail や Outlook.com などは、ブラウザーでサインインして追加できます。" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="Google でサインイン" Command="{x:Bind ViewModel.SignInWithGoogleCommand}" IsEnabled="{x:Bind ViewModel.CanSignIn, Mode=OneWay}" />
+                <Button Content="Microsoft でサインイン" Command="{x:Bind ViewModel.SignInWithMicrosoftCommand}" IsEnabled="{x:Bind ViewModel.CanSignIn, Mode=OneWay}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind ViewModel.IsSigningIn, Mode=OneWay}">
+                <ProgressRing IsActive="True" Width="16" Height="16" />
+                <TextBlock Text="ブラウザーでサインインを続けてください。" VerticalAlignment="Center" />
+                <Button Content="中止" Command="{x:Bind ViewModel.CancelSignInCommand}" />
+            </StackPanel>
+            <TextBlock
+                x:Name="SignInStatus"
+                Text="{x:Bind ViewModel.SignInText, Mode=OneWay}"
+                TextWrapping="Wrap"
+                Visibility="{x:Bind ErrorMessageVisibility(SignInStatus.Text), Mode=OneWay}" />
+
             <TextBox Header="表示名" Text="{x:Bind ViewModel.DisplayName, Mode=TwoWay}" />
             <TextBox Header="メールアドレス" Text="{x:Bind ViewModel.EmailAddress, Mode=TwoWay}" />
 

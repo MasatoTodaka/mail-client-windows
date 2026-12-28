@@ -57,13 +57,13 @@ public sealed class OutboxProcessorTests : IDisposable
     }
 
     private async Task<(OutboxProcessor, OutboxRepository, MessageRepository, Account, MailMessage)> CreateAsync(
-        ISmtpSender smtp, Func<bool> isImapReachable, List<string> imapCalls)
+        ISmtpSender smtp, Func<bool> isImapReachable, List<string> imapCalls, SignInMethod signIn = SignInMethod.Password)
     {
         var db = new MailDbContext(Path.Combine(_root, "test.db"));
         await db.MigrateAsync();
         var account = new Account
         {
-            Id = Guid.NewGuid(), DisplayName = "t", EmailAddress = "t@x", Signature = "s",
+            Id = Guid.NewGuid(), DisplayName = "t", EmailAddress = "t@x", Signature = "s", SignIn = signIn,
             ImapHost = "x", ImapPort = 1, ImapSecurity = SecurityMode.None, ImapUsername = "t",
             SmtpHost = "x", SmtpPort = 1, SmtpSecurity = SecurityMode.None, SmtpUsername = "t",
         };
@@ -249,6 +249,16 @@ public sealed class OutboxProcessorTests : IDisposable
     }
 
     [Fact]
+    public async Task GoogleAndMicrosoft_KeepTheirOwnCopyOfWhatIsSent()
+    {
+        List<string> calls = [];
+        var (processor, _, _, account, _) = await CreateAsync(new Sender(_ => null), () => true, calls, SignInMethod.Google);
+        await processor.ProcessAsync(account.Id, default);
+        Assert.Equal(["MarkAnsweredAsync INBOX"], calls);
+        Assert.False(File.Exists(Path.Combine(_root, "a.eml")));
+    }
+
+    [Fact]
     public async Task AHeldBackMessage_CanBeTakenBack_OrSentAtOnce()
     {
         foreach (var takeBack in new[] { true, false })
@@ -300,6 +310,8 @@ public sealed class OutboxProcessorTests : IDisposable
     {
         public void SaveImapPassword(Guid accountId, string password) { }
         public void SaveSmtpPassword(Guid accountId, string password) { }
+        public void SaveSignInToken(Guid accountId, string token) { }
+        public string? GetSignInToken(Guid accountId) => null;
         public string? GetImapPassword(Guid accountId) => "p";
         public string? GetSmtpPassword(Guid accountId) => "p";
         public void Remove(Guid accountId) { }

@@ -1,5 +1,7 @@
 using System.Net.NetworkInformation;
+using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
+using MailClient.Mail.SignIn;
 using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Security;
@@ -14,7 +16,7 @@ namespace MailClient.Mail.Imap;
 // The connection is expected to die regularly (PC sleep/resume, Wi-Fi switches, server or NAT
 // idle timeouts), so the watcher reconnects on its own and raises FolderChanged after every
 // reconnect to catch up on whatever arrived while it was offline.
-public sealed class ImapIdleWatcher : IAsyncDisposable
+public sealed class ImapIdleWatcher(IAccessTokenSource? tokens = null) : IAsyncDisposable
 {
     // Well under the 29-minute RFC 2177 limit, and short enough that home routers/NATs don't
     // silently drop the idle TCP session and that a dead connection is noticed within minutes.
@@ -76,7 +78,7 @@ public sealed class ImapIdleWatcher : IAsyncDisposable
         };
 
         await _client.ConnectAsync(_account.ImapHost, _account.ImapPort, options, ct);
-        await _client.AuthenticateAsync(_account.ImapUsername, _password!, ct);
+        await _client.SignInAsync(_account, _account.ImapUsername, _password!, tokens, ct);
 
         var folder = await _client.GetFolderAsync(_folderFullName!, ct);
         await folder.OpenAsync(FolderAccess.ReadOnly, ct);

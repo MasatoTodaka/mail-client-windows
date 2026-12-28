@@ -12,7 +12,8 @@ public sealed class MailSyncService(
     IMessageStore messageStore,
     ICredentialStore credentialStore,
     ISettingsStore settingsStore,
-    Func<IImapAccountClient> imapClientFactory) : IMailSyncService
+    Func<IImapAccountClient> imapClientFactory,
+    IAccessTokenSource? tokens = null) : IMailSyncService
 {
     private const int RecentHeaderCount = 50;
     // Per sync; a larger gap is closed over the following ones.
@@ -512,7 +513,7 @@ public sealed class MailSyncService(
         // syncing once per event, run at most one sync at a time and fold every request that
         // comes in meanwhile into a single follow-up sync.
         var pendingRequests = 0;
-        var watcher = new ImapIdleWatcher();
+        var watcher = new ImapIdleWatcher(tokens);
         watcher.FolderChanged += async (_, _) =>
         {
             if (Interlocked.Increment(ref pendingRequests) != 1)

@@ -17,6 +17,8 @@ public sealed class Account
     public required SecurityMode SmtpSecurity { get; set; }
     public required string SmtpUsername { get; set; }
 
+    public SignInMethod SignIn { get; set; }
+
     public string? Signature { get; set; }
 
     public bool IsEnabled { get; set; } = true;

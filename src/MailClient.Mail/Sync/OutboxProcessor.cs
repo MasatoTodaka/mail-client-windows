@@ -363,7 +363,12 @@ public sealed class OutboxProcessor(
         // (which would resend the message) — swallow and move on.
         try
         {
-            if (client is not null)
+            if (account.SignIn != SignInMethod.Password)
+            {
+                // Google and Microsoft do this themselves, which would make it two.
+                TryDelete(payload.EmlFilePath);
+            }
+            else if (client is not null)
             {
                 await AppendToSentAsync(client, account.Id, mimeBytes, ct);
                 TryDelete(payload.EmlFilePath);
