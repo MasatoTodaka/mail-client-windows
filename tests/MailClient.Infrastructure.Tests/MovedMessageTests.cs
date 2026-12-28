@@ -129,6 +129,67 @@ public sealed class MovedMessageTests : IAsyncLifetime
         }
     }
 
+    private MailClient.ViewModels.Search.BodyDownloader NewDownloader() => new(
+        _messages, _folders, new AccountRepository(_db), Stub.Of<ICredentialStore>((_, _) => "p"), new SettingsRepository(_db), _sync,
+        _server.CreateClient, new AppDataPaths(_root), new MailClient.ViewModels.Search.BodyIndexer(_messages, _search))
+        { Pause = TimeSpan.Zero };
+
+    private MailClient.Data.Search.FtsSearchIndex _search => new(_db);
+
+    private async Task<IEnumerable<string?>> FindAsync(string term) =>
+        (await _search.SearchAsync(term, null, 50, default)).Select(r => r.Message.MessageId).Order();
+
+    [Fact]
+    public async Task UnopenedMessages_BecomeSearchable_ExceptTrash_AndStayUnread()
+    {
+        var opened = await LocalAsync("target"); // on screen since before
+        await NewDownloader().RunAsync(_account.Id, default);
+        Assert.Equal(["other-archive", "target"], await FindAsync("body"));
+        Assert.False((await LocalAsync("target")).IsRead);
+        Assert.Equal("body of target", (await LocalAsync("target")).Snippet);
+        Assert.False((await LocalAsync("other-trash")).IsBodyDownloaded);
+
+        // Saving what was loaded earlier doesn't lose it, and opening it doesn't fetch it again.
+        await _messages.SaveAsync(opened, default);
+        Assert.True((await LocalAsync("target")).IsBodyDownloaded);
+        _server.Online = false;
+        await _readingPane.LoadAsync(opened);
+        Assert.Equal("body of target", _readingPane.PlainTextBody);
+    }
+
+    [Fact]
+    public async Task TheBackgroundDownload_CanBeTurnedOff_AndPausesOnMeteredConnections()
+    {
+        var downloader = NewDownloader();
+        downloader.IsMetered = () => true;
+        await downloader.RunAsync(_account.Id, default);
+        downloader.IsMetered = () => false;
+        await new SettingsRepository(_db).SetDownloadBodiesEnabledAsync(false, default);
+        await downloader.RunAsync(_account.Id, default);
+        Assert.Empty(await FindAsync("body"));
+
+        await new SettingsRepository(_db).SetDownloadBodiesEnabledAsync(true, default);
+        await _sync.SyncFolderAsync(_inbox.Id, SyncDepth.RecentOnly, default); // starts it by itself
+        await WaitUntilAsync(() => FindAsync("body").Result.Count() == 2);
+    }
+
+    [Fact]
+    public async Task OneUnreadableMessage_DoesNotKeepTheOthersFromBeingLoaded_ButABadConnectionEndsTheRun()
+    {
+        for (var i = 0; i < 6; i++)
+            _server.Add("INBOX", $"m{i}");
+        await _sync.SyncFolderAsync(_inbox.Id, SyncDepth.RecentOnly, default);
+        var tried = 0;
+        _server.TextFetched = _ => { tried++; return new IOException(); };
+        var downloader = NewDownloader();
+        await downloader.RunAsync(_account.Id, default);
+        Assert.Equal(3, tried);
+
+        _server.TextFetched = uid => uid == 3 ? new IOException() : null; // m1
+        await downloader.RunAsync(_account.Id, default);
+        Assert.Equal(["m0", "m2", "m3", "m4", "m5", "other-archive", "target"], await FindAsync("body"));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -296,7 +357,7 @@ public sealed class MovedMessageTests : IAsyncLifetime
         _sync.MessageArrived += (_, _) => arrived++;
         var list = new MessageListViewModel(
             _messages, _folders, _sync, new ImmediateDispatcher(), _actions, Stub.Of<ISenderLogoService>((method, _) =>
-                method.ReturnType == typeof(bool) ? true : Task.FromResult<string?>(null)), new UndoViewModel());
+                method.ReturnType == typeof(bool) ? true : Task.FromResult<string?>(null)), new UndoViewModel(), new SettingsRepository(_db));
 
         _server.Move("INBOX", "target", "Archive");
         _server.Remove("Archive", "other-archive");
@@ -480,7 +541,7 @@ public sealed class MovedMessageTests : IAsyncLifetime
     {
         var list = new MessageListViewModel(
             _messages, _folders, _sync, new ImmediateDispatcher(), _actions, Stub.Of<ISenderLogoService>((method, _) =>
-                method.ReturnType == typeof(bool) ? true : Task.FromResult<string?>(null)), new UndoViewModel());
+                method.ReturnType == typeof(bool) ? true : Task.FromResult<string?>(null)), new UndoViewModel(), new SettingsRepository(_db));
         await list.LoadAsync((await _folders.GetByIdAsync(_archive.Id, default))!);
         await WaitUntilAsync(() => list.Messages.Count == 1);
         _server.Find("Archive", "other-archive").Seen = true;
@@ -587,6 +648,7 @@ public sealed class MovedMessageTests : IAsyncLifetime
         public Func<Task>? HeadersFetched { get; set; }
         public uint UidValidity { get; private set; } = 1;
         public Func<Task>? StatesListed { get; set; }
+        public Func<uint, Exception?>? TextFetched { get; set; }
         public bool ListsUids { get; set; } = true;
         public Guid AccountId { get; set; }
         public bool Online { get; set; } = true;
@@ -647,6 +709,10 @@ public sealed class MovedMessageTests : IAsyncLifetime
                     return ByUid((uint)args[1]!) is { } opened
                         ? Task.FromResult(new MessageBody($"body of {opened.MessageId}", null, new Dictionary<string, byte[]>()))
                         : Task.FromException<MessageBody>(new InvalidOperationException("no such message"));
+                case "FetchTextAsync":
+                    if (TextFetched?.Invoke((uint)args[1]!) is { } failure)
+                        return Task.FromException<MessageBody>(failure);
+                    goto case "FetchBodyAsync";
                 case "FetchAttachmentListAsync":
                     return Task.FromResult<IReadOnlyList<MailAttachment>>([]);
                 case "FindUidAsync":

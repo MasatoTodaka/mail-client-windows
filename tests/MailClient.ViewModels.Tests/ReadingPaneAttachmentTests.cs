@@ -96,6 +96,31 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
+    [Theory]
+    [InlineData("<html><head></head><body style=\"a>b\"><p>x &amp; y</p></body></html>", "<body style=\"a>b\"><div")]
+    [InlineData("<p>x &amp; y</p>", "<div")]
+    [InlineData(null, "white-space:pre-wrap")]
+    public async Task ThePrintedPage_SaysWhoAndWhat_WithoutLettingTheSenderAddMarkup(string? html, string expected)
+    {
+        Assert.Null(_viewModel.GetPrintableHtml());
+        _message.Subject = "<script>1</script>";
+        _message.ToRecipients = "a@x;b@x";
+        if (html is null)
+            File.WriteAllText(_message.BodyTextPath!, "x & y <i>");
+        else
+            File.WriteAllText(_message.BodyHtmlPath = Path.Combine(_root, "body.html"), html);
+        await _viewModel.LoadAsync(_message);
+
+        var page = _viewModel.GetPrintableHtml()!;
+        Assert.Contains(expected, page);
+        Assert.Contains("x &amp; y", page);
+        Assert.Contains("宛先: a@x; b@x", page);
+        Assert.Contains("請求書.pdf", page);
+        Assert.Contains("&lt;script&gt;", page);
+        Assert.DoesNotContain("<script>", page);
+        Assert.DoesNotContain("<i>", page);
+    }
+
     [Fact]
     public async Task CachedMessageWithoutAList_IsLookedUpOnce_AndGetsItsPaperclip()
     {

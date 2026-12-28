@@ -36,6 +36,14 @@
                 TextWrapping="Wrap"
                 FontSize="12" />
 
+            <TextBlock Text="検索" Style="{ThemeResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
+            <ToggleSwitch Header="まだ開いていないメールの本文も検索できるようにする" IsOn="{x:Bind ViewModel.DownloadBodiesEnabled, Mode=TwoWay}" />
+            <TextBlock
+                Text="本文の文字だけを裏で少しずつ取得します（添付ファイルと画像は除く）。従量制課金の接続では休止します。"
+                Foreground="{ThemeResource TextSecondaryBrush}"
+                TextWrapping="Wrap"
+                FontSize="12" />
+
             <TextBlock Text="アカウント" Style="{ThemeResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
             <Button Click="OnAddAccountClick" HorizontalAlignment="Left" AutomationProperties.Name="アカウントを追加">
                 <StackPanel Orientation="Horizontal" Spacing="8">

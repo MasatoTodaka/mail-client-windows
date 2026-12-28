@@ -184,7 +184,8 @@ public sealed class MessageListViewModelApplyMessagesTests
             new FakeUiDispatcher(),
             messageActions,
             new FakeSenderLogoService(),
-            new UndoViewModel());
+            new UndoViewModel(),
+            ReadingPaneAttachmentTests.Stub.Of<MailClient.Core.Abstractions.ISettingsStore>((_, _) => Task.FromResult(false)));
     }
 
     private static void InvokeApplyMessages(

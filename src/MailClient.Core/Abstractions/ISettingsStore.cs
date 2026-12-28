@@ -19,6 +19,14 @@ public interface ISettingsStore
     Task<bool> GetShowSenderLogosEnabledAsync(CancellationToken ct);
     Task SetShowSenderLogosEnabledAsync(bool enabled, CancellationToken ct);
 
+    // Loads the text of messages that haven't been opened, so that they can be searched. Default: on.
+    Task<bool> GetDownloadBodiesEnabledAsync(CancellationToken ct);
+    Task SetDownloadBodiesEnabledAsync(bool enabled, CancellationToken ct);
+
+    // Whether the message list shows one row per conversation. Default: off.
+    Task<bool> GetConversationViewAsync(CancellationToken ct);
+    Task SetConversationViewAsync(bool enabled, CancellationToken ct);
+
     // Light/dark/follow-system choice; defaults to following the system.
     Task<ThemeMode> GetThemeModeAsync(CancellationToken ct);
     Task SetThemeModeAsync(ThemeMode mode, CancellationToken ct);
