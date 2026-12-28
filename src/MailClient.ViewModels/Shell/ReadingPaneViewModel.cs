@@ -262,6 +262,13 @@ public sealed partial class ReadingPaneViewModel(
 
     private async Task<(string? Text, string? Html)> FetchAndCacheBodyAsync(MailMessage message)
     {
+        // It may have been loaded in the background since the list was.
+        if (await messageStore.GetByIdAsync(message.Id, CancellationToken.None) is { IsBodyDownloaded: true } stored)
+        {
+            (message.IsBodyDownloaded, message.BodyTextPath, message.BodyHtmlPath) = (true, stored.BodyTextPath, stored.BodyHtmlPath);
+            return await ReadCachedBodyAsync(message);
+        }
+
         using var client = imapClientFactory();
         var imapFullName = await ConnectForAsync(client, message);
         var (text, html, embeddedImages) = await client.FetchBodyAsync(imapFullName, message.Uid, CancellationToken.None);
@@ -280,20 +287,7 @@ public sealed partial class ReadingPaneViewModel(
 
         await client.DisconnectAsync();
 
-        Directory.CreateDirectory(appDataPaths.BodiesDirectory);
-
-        string? textPath = null;
-        string? htmlPath = null;
-        if (text is not null)
-        {
-            textPath = Path.Combine(appDataPaths.BodiesDirectory, $"{message.Id}.txt");
-            await File.WriteAllTextAsync(textPath, text);
-        }
-        if (html is not null)
-        {
-            htmlPath = Path.Combine(appDataPaths.BodiesDirectory, $"{message.Id}.html");
-            await File.WriteAllTextAsync(htmlPath, html);
-        }
+        var (textPath, htmlPath) = await BodyCache.WriteAsync(appDataPaths, message.Id, text, html, CancellationToken.None);
         foreach (var (contentId, image) in embeddedImages)
             await SaveInlineImageAsync(message.Id, contentId, image);
 
@@ -330,6 +324,14 @@ public sealed partial class ReadingPaneViewModel(
         if (message.Uid != stored.Uid)
             await messageStore.SetServerLocationAsync(message.Id, stored.ServerFolderId, message.Uid, CancellationToken.None);
         return folder.ImapFullName;
+    }
+
+    // The open message on a page of its own, for printing. null = nothing to print (yet).
+    public string? GetPrintableHtml()
+    {
+        if (SelectedMessage is not { } message || (IsHtml ? HtmlBody : PlainTextBody) is not { } body)
+            return null;
+        return PrintableMessage.Build(message, body, IsHtml, Attachments.Select(a => a.FileName));
     }
 
     // For messages stored before the reply address was. Throws if the server can't be asked.

@@ -40,7 +40,8 @@ public sealed class PagingTests
         });
         var folders = new FakeFolderStore();
         _viewModel = new MessageListViewModel(store, folders, sync, new FakeUiDispatcher(),
-            new MessageActionService(store, folders, new FakeOutboxStore(), new FakeOutboxProcessor(), sync), new FakeSenderLogoService(), new UndoViewModel());
+            new MessageActionService(store, folders, new FakeOutboxStore(), new FakeOutboxProcessor(), sync), new FakeSenderLogoService(), new UndoViewModel(),
+            Stub.Of<ISettingsStore>((_, _) => Task.FromResult(false)));
     }
 
     private MailMessage Message(uint uid) => new()

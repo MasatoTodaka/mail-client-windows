@@ -38,6 +38,8 @@ public interface IImapAccountClient : IDisposable
     // stored UID, which may be out of date and belong to a different message by now.
     Task<uint?> FindUidAsync(string imapFullName, MailMessage message, CancellationToken ct);
 
+    // Only the text, without downloading attachments and embedded pictures.
+    Task<MessageBody> FetchTextAsync(string imapFullName, uint uid, CancellationToken ct);
     Task<MessageBody> FetchBodyAsync(string imapFullName, uint uid, CancellationToken ct);
 
     // Metadata only (BODYSTRUCTURE), nothing is downloaded.

@@ -67,6 +67,11 @@ public interface IMessageStore
     // Takes over read/flagged states from the server. Skips any message that was moved, or marked
     // read or flagged here, since its reference was read.
     Task ApplyServerStatesAsync(IReadOnlyCollection<(LocalMessageRef Message, ServerMessageState State)> changes, CancellationToken ct);
+    // Messages whose body isn't here yet, newest first, except in the trash and junk folders.
+    Task<IReadOnlyList<Guid>> GetIdsWithoutBodyAsync(Guid accountId, CancellationToken ct);
+
+    // Returns false if the message is gone. The snippet is only taken if there is none yet.
+    Task<bool> SetBodyAsync(Guid id, string? textPath, string? htmlPath, string snippet, CancellationToken ct);
     Task SetReadAsync(Guid id, bool isRead, CancellationToken ct);
     Task SetAnsweredAsync(Guid id, CancellationToken ct);
     Task SetFlaggedAsync(Guid id, bool isFlagged, CancellationToken ct);

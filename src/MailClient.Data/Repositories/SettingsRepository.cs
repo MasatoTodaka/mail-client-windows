@@ -36,6 +36,16 @@ public sealed class SettingsRepository(MailDbContext db) : ISettingsStore
     public Task SetShowSenderLogosEnabledAsync(bool enabled, CancellationToken ct) =>
         SetAsync(ShowSenderLogosEnabledKey, enabled ? "1" : "0", ct);
 
+    public async Task<bool> GetDownloadBodiesEnabledAsync(CancellationToken ct) => await GetAsync("download_bodies_enabled", ct) != "0";
+
+    public Task SetDownloadBodiesEnabledAsync(bool enabled, CancellationToken ct) =>
+        SetAsync("download_bodies_enabled", enabled ? "1" : "0", ct);
+
+    public async Task<bool> GetConversationViewAsync(CancellationToken ct) => await GetAsync("conversation_view", ct) == "1";
+
+    public Task SetConversationViewAsync(bool enabled, CancellationToken ct) =>
+        SetAsync("conversation_view", enabled ? "1" : "0", ct);
+
     public async Task<bool> GetReceivedDateBackfillCompleteAsync(Guid accountId, CancellationToken ct) =>
         await GetAsync(ReceivedDateBackfillCompleteKey(accountId), ct) == "1";
 

@@ -36,7 +36,8 @@ public sealed class BulkActionTests
         });
         var sync = new FakeMailSyncService();
         _viewModel = new MessageListViewModel(messages, folders, sync, new FakeUiDispatcher(),
-            new MessageActionService(messages, folders, outbox, new FakeOutboxProcessor(), sync), new FakeSenderLogoService(), _undo);
+            new MessageActionService(messages, folders, outbox, new FakeOutboxProcessor(), sync), new FakeSenderLogoService(), _undo,
+            Stub.Of<ISettingsStore>((_, _) => Task.FromResult(false)));
     }
 
     private static MailFolder Folder(string name, MailFolderSpecialUse use) => new()

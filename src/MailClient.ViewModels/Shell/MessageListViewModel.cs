@@ -25,6 +25,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
     private readonly MessageActionService _messageActions;
     private readonly ISenderLogoService _senderLogoService;
     private readonly UndoViewModel _undo;
+    private readonly ISettingsStore _settingsStore;
     private MailFolder? _currentFolder;
     private DateTimeOffset _lastCatchUp; // of _currentFolder
 
@@ -40,7 +41,8 @@ public sealed partial class MessageListViewModel : ViewModelBase
         IUiDispatcher uiDispatcher,
         MessageActionService messageActions,
         ISenderLogoService senderLogoService,
-        UndoViewModel undo)
+        UndoViewModel undo,
+        ISettingsStore settingsStore)
     {
         _messageStore = messageStore;
         _folderStore = folderStore;
@@ -49,6 +51,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
         _messageActions = messageActions;
         _senderLogoService = senderLogoService;
         _undo = undo;
+        _settingsStore = settingsStore;
         _syncService.FolderSynced += OnFolderSynced;
     }
 
@@ -65,6 +68,61 @@ public sealed partial class MessageListViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isTrash;
 
+    // One row per conversation.
+    [ObservableProperty]
+    private bool _isConversationView;
+
+    private bool _isConversationViewLoaded;
+    private readonly HashSet<Guid> _expanded = []; // messages of the conversations opened out
+    private Conversations? _conversations;
+    private Guid? _sentFolderId;
+
+    partial void OnIsConversationViewChanged(bool value)
+    {
+        if (!_isConversationViewLoaded)
+            return; // being loaded
+
+        _ = _settingsStore.SetConversationViewAsync(value, CancellationToken.None);
+        _ = ShowAsync();
+
+        async Task ShowAsync()
+        {
+            await RefreshCurrentAsync();
+            await SyncSentAsync();
+        }
+    }
+
+    public Task ToggleConversationAsync(MailMessage message)
+    {
+        if (_conversations?.OthersOf(message) is not { Count: > 0 } others)
+            return Task.CompletedTask;
+
+        var ids = others.Select(m => m.Id).Append(message.Id).ToList();
+        if (ids.Any(_expanded.Contains))
+            _expanded.ExceptWith(ids);
+        else
+            _expanded.UnionWith(ids);
+        return RefreshCurrentAsync();
+    }
+
+    // Together with what is folded up behind them.
+    public IReadOnlyList<MailMessage> WithConversations(IReadOnlyList<MailMessage> messages) =>
+        messages.SelectMany(m => (_conversations?.HiddenBehind(m) ?? []).Prepend(m)).DistinctBy(m => m.Id).ToList();
+
+    // The user's own replies are part of a conversation, but their folder may never have been opened.
+    private async Task SyncSentAsync()
+    {
+        try
+        {
+            if (_sentFolderId is { } sentFolderId)
+                await _syncService.SyncFolderAsync(sentFolderId, SyncDepth.RecentOnly, CancellationToken.None);
+        }
+        catch
+        {
+            // Offline: goes by what is stored.
+        }
+    }
+
     public event EventHandler<MailMessage>? MessageSelected;
 
     [RelayCommand]
@@ -75,12 +133,19 @@ public sealed partial class MessageListViewModel : ViewModelBase
         _currentFolder = folder;
         _limit = PageSize;
         _isOldestLoaded = false;
+        _expanded.Clear();
         FolderDisplayName = folder.DisplayName;
         IsTrash = folder.SpecialUse == MailFolderSpecialUse.Trash;
         ErrorMessage = null;
         IsBusy = true;
         try
         {
+            if (!_isConversationViewLoaded)
+            {
+                IsConversationView = await _settingsStore.GetConversationViewAsync(CancellationToken.None);
+                _isConversationViewLoaded = true;
+            }
+
             // "フラグ付き"/"今日" are virtual aggregates (no ImapFullName) — there's nothing to
             // sync from IMAP directly; they just reflect locally-known messages.
             var isFirstView = folder.LastSyncedAt is null;
@@ -103,6 +168,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
             // OnFolderSynced updates it.
             if (!IsVirtualFolder(folder) && !isFirstView)
                 _ = CatchUpAsync(folder);
+            _ = SyncSentAsync();
         }
         catch (Exception ex)
         {
@@ -147,7 +213,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
         try
         {
             var isLocal = _hasMoreLocally;
-            _limit = Messages.Count + PageSize;
+            _limit = _loaded.Count + PageSize;
             if (!isLocal && !IsVirtualFolder(folder))
             {
                 var before = await _messageStore.GetMinUidAsync(folder.Id, CancellationToken.None);
@@ -251,6 +317,8 @@ public sealed partial class MessageListViewModel : ViewModelBase
                 existing.IsFlagged = message.IsFlagged;
                 existing.IsAnswered = message.IsAnswered;
                 existing.Snippet = message.Snippet;
+                existing.ConversationLabel = message.ConversationLabel;
+                existing.IsConversationChild = message.IsConversationChild;
 
                 var newState = DisplayState.From(message);
                 var forceReplace = forceReplaceAddresses is not null && forceReplaceAddresses.Contains(message.FromAddress);
@@ -273,10 +341,13 @@ public sealed partial class MessageListViewModel : ViewModelBase
             }
 
             if (existingIndex >= 0)
+            {
                 Messages.Move(existingIndex, i);
-            else
-                Messages.Insert(i, message);
+                i--; // now that it is in place, take over its state above
+                continue;
+            }
 
+            Messages.Insert(i, message);
             _lastAppliedState[message.Id] = DisplayState.From(message);
         }
     }
@@ -370,6 +441,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
 
     private int _limit = PageSize;
     private bool _hasMoreLocally;
+    private IReadOnlyList<MailMessage> _loaded = []; // of the current folder, whether shown or folded up
     private bool _isOldestLoaded;
 
     private async Task<IReadOnlyList<MailMessage>> LoadPageAsync(MailFolder folder)
@@ -381,9 +453,27 @@ public sealed partial class MessageListViewModel : ViewModelBase
             MailFolderSpecialUse.Today => await _messageStore.GetTodayPageAsync(folder.AccountId, skip: 0, take, CancellationToken.None),
             _ => await _messageStore.GetPageAsync(folder.Id, skip: 0, take, CancellationToken.None),
         };
+        var hasMore = messages.Count > limit;
+        messages = messages.Take(limit).ToList();
+
+        Guid? sentFolderId = null;
+        Conversations? conversations = null;
+        if (IsConversationView)
+        {
+            IReadOnlyList<MailMessage> sent = [];
+            if (folder.SpecialUse is MailFolderSpecialUse.Inbox or MailFolderSpecialUse.Archive or MailFolderSpecialUse.None)
+            {
+                sentFolderId = (await _folderStore.GetByAccountAsync(folder.AccountId, CancellationToken.None))
+                    .FirstOrDefault(f => f.SpecialUse == MailFolderSpecialUse.Sent)?.Id;
+                if (sentFolderId is { } id)
+                    sent = await _messageStore.GetPageAsync(id, skip: 0, limit, CancellationToken.None);
+            }
+            conversations = new Conversations(messages, sent, _expanded);
+        }
+
         if (ReferenceEquals(_currentFolder, folder))
-            _hasMoreLocally = messages.Count > limit;
-        return messages.Take(limit).ToList();
+            (_hasMoreLocally, _loaded, _conversations, _sentFolderId) = (hasMore, messages, conversations, sentFolderId);
+        return conversations?.Rows ?? messages;
     }
 
     private static bool IsVirtualFolder(MailFolder folder) =>
@@ -481,7 +571,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
 
         ErrorMessage = null;
         IsBusy = true;
-        var ids = Messages.Select(m => m.Id).ToList();
+        var ids = _loaded.Select(m => m.Id).ToList();
         try
         {
             await _messageActions.EmptyFolderAsync(trash, CancellationToken.None);
@@ -589,7 +679,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
         _uiDispatcher.Post(() =>
         {
             // The virtual folders draw on every real one.
-            if (_currentFolder is { } folder && (e.FolderId == folder.Id || IsVirtualFolder(folder)))
+            if (_currentFolder is { } folder && (e.FolderId == folder.Id || e.FolderId == _sentFolderId || IsVirtualFolder(folder)))
                 _ = RefreshCurrentAsync();
         });
     }

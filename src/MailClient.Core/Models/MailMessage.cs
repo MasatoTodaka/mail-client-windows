@@ -47,6 +47,23 @@ public sealed class MailMessage : INotifyPropertyChanged
     // highlight or trigger WinUI's item-reveal transition. Every other property here is still
     // effectively load-once (OneTime x:Bind) since nothing mutates them on a live instance.
     private bool _isRead;
+
+    // Set by the message list when it shows one row per conversation. The label is on the row that
+    // stands for several messages; the others are listed below it, once it is opened out.
+    private string? _conversationLabel;
+    public string? ConversationLabel
+    {
+        get => _conversationLabel;
+        set => SetField(ref _conversationLabel, value);
+    }
+
+    private bool _isConversationChild;
+    public bool IsConversationChild
+    {
+        get => _isConversationChild;
+        set => SetField(ref _isConversationChild, value);
+    }
+
     public bool IsRead
     {
         get => _isRead;

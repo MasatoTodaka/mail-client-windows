@@ -115,6 +115,7 @@ public sealed partial class MainWindow : Window
             (VirtualKey.U, true, false) => () => list.ToggleReadAsync(targets),
             (VirtualKey.G, true, false) => () => list.ToggleFlagAsync(targets),
             _ when targets.Count > 1 => null,
+            (VirtualKey.P, true, false) => ReadingPane.PrintAsync,
             (VirtualKey.R, true, false) => () => ReadingPane.OpenComposeAsync(ComposeMode.Reply),
             (VirtualKey.R, true, true) => () => ReadingPane.OpenComposeAsync(ComposeMode.ReplyAll),
             (VirtualKey.F, true, true) => () => ReadingPane.OpenComposeAsync(ComposeMode.Forward),

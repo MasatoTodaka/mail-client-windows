@@ -27,6 +27,8 @@ internal sealed class FakeMessageStore : IMessageStore
     public Task MoveAsync(Guid id, Guid folderId, CancellationToken ct) => throw new NotImplementedException();
     public Task SetServerLocationAsync(Guid id, Guid serverFolderId, uint uid, CancellationToken ct) => throw new NotImplementedException();
     public Task UpdateDateAsync(Guid messageId, DateTimeOffset date, CancellationToken ct) => throw new NotImplementedException();
+    public Task<IReadOnlyList<Guid>> GetIdsWithoutBodyAsync(Guid accountId, CancellationToken ct) => throw new NotImplementedException();
+    public Task<bool> SetBodyAsync(Guid id, string? textPath, string? htmlPath, string snippet, CancellationToken ct) => throw new NotImplementedException();
     public Task MarkDeletedAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
     public Task DeleteAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
     public Task<IReadOnlyList<LocalMessageRef>> GetRefsByServerFolderAsync(Guid folderId, CancellationToken ct) => throw new NotImplementedException();

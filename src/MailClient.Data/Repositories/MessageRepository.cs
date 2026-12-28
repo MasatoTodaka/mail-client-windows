@@ -254,16 +254,17 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
                 cc_recipients = excluded.cc_recipients,
                 reply_to = COALESCE(excluded.reply_to, reply_to),
                 date = excluded.date,
-                snippet = excluded.snippet,
+                -- The instance may have been loaded before the body was.
+                snippet = CASE WHEN excluded.snippet = '' THEN snippet ELSE excluded.snippet END,
                 is_read = excluded.is_read,
                 is_flagged = excluded.is_flagged,
                 is_answered = excluded.is_answered,
                 is_draft = excluded.is_draft,
                 has_attachments = excluded.has_attachments,
                 size = excluded.size,
-                is_body_downloaded = excluded.is_body_downloaded,
-                body_text_path = excluded.body_text_path,
-                body_html_path = excluded.body_html_path;
+                is_body_downloaded = MAX(excluded.is_body_downloaded, is_body_downloaded),
+                body_text_path = COALESCE(excluded.body_text_path, body_text_path),
+                body_html_path = COALESCE(excluded.body_html_path, body_html_path);
             """;
         command.Parameters.AddWithValue("$id", message.Id.ToString());
         command.Parameters.AddWithValue("$accountId", message.AccountId.ToString());
@@ -479,6 +480,43 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
             await command.ExecuteNonQueryAsync(ct);
         }
         await transaction.CommitAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<Guid>> GetIdsWithoutBodyAsync(Guid accountId, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id
+            WHERE m.account_id = $accountId AND m.is_body_downloaded = 0 AND m.is_deleted = 0
+                AND f.special_use NOT IN ({(int)MailFolderSpecialUse.Trash}, {(int)MailFolderSpecialUse.Junk})
+            ORDER BY m.date DESC;
+            """;
+        command.Parameters.AddWithValue("$accountId", accountId.ToString());
+
+        var ids = new List<Guid>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            ids.Add(Guid.Parse(reader.GetString(0)));
+        return ids;
+    }
+
+    public async Task<bool> SetBodyAsync(Guid id, string? textPath, string? htmlPath, string snippet, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE messages SET is_body_downloaded = 1, body_text_path = $textPath, body_html_path = $htmlPath,
+                snippet = CASE WHEN snippet = '' THEN $snippet ELSE snippet END
+            WHERE id = $id;
+            """;
+        command.Parameters.AddWithValue("$textPath", (object?)textPath ?? DBNull.Value);
+        command.Parameters.AddWithValue("$htmlPath", (object?)htmlPath ?? DBNull.Value);
+        command.Parameters.AddWithValue("$snippet", snippet);
+        command.Parameters.AddWithValue("$id", id.ToString());
+        return await command.ExecuteNonQueryAsync(ct) > 0;
     }
 
     public async Task SetReadAsync(Guid id, bool isRead, CancellationToken ct)

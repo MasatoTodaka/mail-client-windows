@@ -231,6 +231,21 @@ public sealed class ImapAccountClient : IImapAccountClient
             .Max(s => (uint?)s.UniqueId.Id);
     }
 
+    public async Task<MessageBody> FetchTextAsync(string imapFullName, uint uid, CancellationToken ct)
+    {
+        var folder = await _client.GetFolderAsync(imapFullName, ct);
+        if (!folder.IsOpen)
+            await folder.OpenAsync(FolderAccess.ReadOnly, ct);
+
+        var id = new UniqueId(uid);
+        var summary = (await folder.FetchAsync([id], MessageSummaryItems.UniqueId | MessageSummaryItems.BodyStructure, ct))
+            .FirstOrDefault(s => s.UniqueId == id) ?? throw new InvalidOperationException("サーバー上にメールが見つかりません。");
+        return new MessageBody(await ReadAsync(summary.TextBody), await ReadAsync(summary.HtmlBody), new Dictionary<string, byte[]>());
+
+        async Task<string?> ReadAsync(BodyPart? part) =>
+            part is not null && await folder.GetBodyPartAsync(id, part, ct) is TextPart { Text: { } text } ? MojibakeFixer.Fix(text) : null;
+    }
+
     public async Task<MessageBody> FetchBodyAsync(string imapFullName, uint uid, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);

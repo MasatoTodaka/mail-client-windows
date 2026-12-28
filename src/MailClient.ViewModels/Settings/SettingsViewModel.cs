@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
 using MailClient.ViewModels.Common;
+using MailClient.ViewModels.Search;
 
 namespace MailClient.ViewModels.Settings;
 
@@ -13,12 +14,14 @@ public sealed partial class SettingsViewModel(
     ICredentialStore credentialStore,
     IMailSyncService mailSyncService,
     ISettingsStore settingsStore,
-    IThemeService themeService) : ViewModelBase
+    IThemeService themeService,
+    BodyDownloader bodyDownloader) : ViewModelBase
 {
     private bool _isLoadingThemeIndex;
     private bool _isLoadingNotificationsEnabled;
     private bool _isLoadingOtpAutoCopyEnabled;
     private bool _isLoadingShowSenderLogosEnabled;
+    private bool _isLoadingDownloadBodiesEnabled;
 
     public ObservableCollection<Account> Accounts { get; } = [];
 
@@ -34,6 +37,9 @@ public sealed partial class SettingsViewModel(
 
     [ObservableProperty]
     private bool _showSenderLogosEnabled;
+
+    [ObservableProperty]
+    private bool _downloadBodiesEnabled = true;
 
     // Raised after an account is deleted, so the sidebar can drop it without a full window reopen.
     public event EventHandler<Guid>? AccountDeleted;
@@ -76,6 +82,10 @@ public sealed partial class SettingsViewModel(
         _isLoadingShowSenderLogosEnabled = true;
         ShowSenderLogosEnabled = await settingsStore.GetShowSenderLogosEnabledAsync(CancellationToken.None);
         _isLoadingShowSenderLogosEnabled = false;
+
+        _isLoadingDownloadBodiesEnabled = true;
+        DownloadBodiesEnabled = await settingsStore.GetDownloadBodiesEnabledAsync(CancellationToken.None);
+        _isLoadingDownloadBodiesEnabled = false;
     }
 
     private Task _savingSignature = Task.CompletedTask;
@@ -137,6 +147,19 @@ public sealed partial class SettingsViewModel(
             return;
 
         _ = settingsStore.SetOtpAutoCopyEnabledAsync(value, CancellationToken.None);
+    }
+
+    partial void OnDownloadBodiesEnabledChanged(bool value)
+    {
+        if (!_isLoadingDownloadBodiesEnabled)
+            _ = ApplyAsync();
+
+        async Task ApplyAsync()
+        {
+            await settingsStore.SetDownloadBodiesEnabledAsync(value, CancellationToken.None);
+            foreach (var account in value ? Accounts.ToList() : [])
+                _ = Task.Run(() => bodyDownloader.RunAsync(account.Id, CancellationToken.None));
+        }
     }
 
     partial void OnShowSenderLogosEnabledChanged(bool value)

@@ -6,6 +6,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:model="using:MailClient.Core.Models"
     xmlns:abstractions="using:MailClient.Core.Abstractions"
+    xmlns:shell="using:MailClient.App.Views.Shell"
     xmlns:converters="using:MailClient.App.Views.Converters"
     mc:Ignorable="d">
 
@@ -41,6 +42,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock
                     Text="{x:Bind ViewModel.FolderDisplayName, Mode=OneWay}"
@@ -52,6 +54,14 @@
                     FontSize="26"
                     FontWeight="Bold"
                     Visibility="{x:Bind SearchViewModel.IsSearchActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                <ToggleButton
+                    Grid.Column="3"
+                    Content="会話"
+                    IsChecked="{x:Bind ViewModel.IsConversationView, Mode=TwoWay}"
+                    Margin="8,0,0,0"
+                    ToolTipService.ToolTip="同じ話題のメールをまとめて表示"
+                    AutomationProperties.Name="会話ごとに表示"
+                    Visibility="{x:Bind FolderHeaderVisibility(SearchViewModel.IsSearchActive), Mode=OneWay}" />
                 <Button
                     Grid.Column="2"
                     Content="空にする"
@@ -99,7 +109,7 @@
             </ListView.Footer>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="model:MailMessage">
-                    <Grid ColumnSpacing="12" AutomationProperties.Name="{x:Bind Subject}" ContextRequested="OnMessageContextRequested">
+                    <Grid ColumnSpacing="12" Margin="{x:Bind shell:MessageListView.RowMargin(IsConversationChild), Mode=OneWay}" AutomationProperties.Name="{x:Bind Subject}" ContextRequested="OnMessageContextRequested">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -175,11 +185,29 @@
                                         FontSize="12" />
                                 </StackPanel>
                             </Grid>
-                            <TextBlock
-                                Text="{x:Bind Subject}"
-                                FontSize="13.5"
-                                FontWeight="{x:Bind IsRead, Converter={StaticResource BoolToFontWeightConverter}, Mode=OneWay}"
-                                TextTrimming="CharacterEllipsis" />
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    Text="{x:Bind Subject}"
+                                    FontSize="13.5"
+                                    FontWeight="{x:Bind IsRead, Converter={StaticResource BoolToFontWeightConverter}, Mode=OneWay}"
+                                    TextTrimming="CharacterEllipsis"
+                                    VerticalAlignment="Center" />
+                                <Button
+                                    Grid.Column="1"
+                                    Tag="{x:Bind}"
+                                    Content="{x:Bind ConversationLabel, Mode=OneWay}"
+                                    Click="OnToggleConversationClick"
+                                    ToolTipService.ToolTip="会話のメールを表示 / 隠す"
+                                    FontSize="11.5"
+                                    Padding="8,1"
+                                    MinHeight="0"
+                                    CornerRadius="10"
+                                    Visibility="{x:Bind ConversationLabel, Mode=OneWay, Converter={StaticResource StringToVisibilityConverter}}" />
+                            </Grid>
                             <!-- Only present once a body preview is known (it is filled in when the
                                  message is opened); otherwise the row stays two lines tall. -->
                             <TextBlock

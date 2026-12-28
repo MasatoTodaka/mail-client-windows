@@ -176,6 +176,19 @@ public sealed class ImapAttachmentTests
     }
 
     [Fact]
+    public async Task FetchText_LeavesTheAttachmentsOnTheServer()
+    {
+        using var server = new ScriptedImapServer("id@x");
+        using var client = await server.ConnectAsync();
+        var body = await client.FetchTextAsync("INBOX", 7, default);
+        Assert.Equal((null, "<p>hello</p>"), (body.Text, body.Html));
+
+        var parts = server.Commands.Where(c => c.Contains("BODY.PEEK[")).ToList();
+        Assert.NotEmpty(parts);
+        Assert.All(parts, c => Assert.Contains("BODY.PEEK[1.1", c));
+    }
+
+    [Fact]
     public async Task Delete_ExpungesOnlyTheMessagesGiven()
     {
         using var server = new ScriptedImapServer("id@x");
@@ -271,6 +284,8 @@ public sealed class ImapAttachmentTests
                     await writer.WriteLineAsync("* OK [COPYUID 1 7 42] moved\r\n* 1 EXPUNGE");
                 else if (command.Contains("BODY.PEEK[]"))
                     await writer.WriteLineAsync($"* 1 FETCH (UID 7 BODY[] {{{FullMessage.Length}}}\r\n{FullMessage})");
+                else if (command.Contains("BODY.PEEK[1.1"))
+                    await WritePartAsync(writer, command, "text/html", "<p>hello</p>"u8.ToArray());
                 else if (command.Contains("BODY.PEEK[2"))
                     await WritePartAsync(writer, command, "application/pdf", Pdf);
                 else if (command.Contains("BODY.PEEK[1.2"))

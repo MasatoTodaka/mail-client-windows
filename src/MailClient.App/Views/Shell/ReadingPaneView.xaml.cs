@@ -100,12 +100,57 @@ public sealed partial class ReadingPaneView : UserControl
 
         // The default, Auto, follows Windows: in dark mode the page is then painted near-black
         // despite DefaultBackgroundColor, while mail that sets no colors keeps its black text.
-        webView.CoreWebView2.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Light;
         webView.CoreWebView2.ProcessFailed += OnWebViewProcessFailed;
-        webView.CoreWebView2.AddWebResourceRequestedFilter(
-            ReadingPaneViewModel.InlineImageBaseUrl + "*", CoreWebView2WebResourceContext.Image);
-        webView.CoreWebView2.WebResourceRequested += OnInlineImageRequested;
+        Configure(webView.CoreWebView2);
         return webView;
+    }
+
+    private void Configure(CoreWebView2 webView)
+    {
+        webView.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Light;
+        webView.AddWebResourceRequestedFilter(
+            ReadingPaneViewModel.InlineImageBaseUrl + "*", CoreWebView2WebResourceContext.Image);
+        webView.WebResourceRequested += OnInlineImageRequested;
+    }
+
+    private Window? _printWindow;
+
+    private async void OnPrintClick(object sender, RoutedEventArgs e) => await PrintAsync();
+
+    // In a window of its own: the page has a header the one shown here lacks, and the print dialog
+    // (with its preview, and PDF as one of the printers) takes up the whole view.
+    public async Task PrintAsync()
+    {
+        if (ViewModel.GetPrintableHtml() is not { } html)
+            return;
+
+        _printWindow?.Close();
+        var webView = new WebView2 { DefaultBackgroundColor = Colors.White };
+        var window = _printWindow = new Window { Title = $"印刷 - {ViewModel.SelectedMessage?.Subject}", Content = webView };
+        window.Closed += (_, _) =>
+        {
+            webView.Close();
+            if (ReferenceEquals(_printWindow, window))
+                _printWindow = null;
+        };
+        window.AppWindow.Resize(new Windows.Graphics.SizeInt32(1100, 850));
+        window.Activate();
+        try
+        {
+            await webView.EnsureCoreWebView2Async();
+            Configure(webView.CoreWebView2);
+            webView.CoreWebView2.NavigationCompleted += (page, _) => page.ShowPrintUI(CoreWebView2PrintDialogKind.Browser);
+            webView.CoreWebView2.NavigateToString(html);
+        }
+        catch (Exception ex)
+        {
+            LogWebViewEvent($"Printing failed: {ex}");
+            if (!ReferenceEquals(_printWindow, window))
+                return; // closed by the user meanwhile
+
+            window.Close();
+            ViewModel.ErrorMessage = $"印刷できませんでした: {ex.Message}";
+        }
     }
 
     // Serves the pictures embedded in the message (cid:) from the local cache.

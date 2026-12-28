@@ -84,6 +84,11 @@ public partial class App : Application
             }
         });
 
+        // From here on it runs after every sync.
+        Services.GetRequiredService<BodyDownloader>().IsMetered = () =>
+            Windows.Networking.Connectivity.NetworkInformation.GetInternetConnectionProfile()?.GetConnectionCost().NetworkCostType
+                is Windows.Networking.Connectivity.NetworkCostType.Fixed or Windows.Networking.Connectivity.NetworkCostType.Variable;
+
         SetUpTrayIcon();
 
         // Notifications are best-effort: a failure to register must never take the app down,

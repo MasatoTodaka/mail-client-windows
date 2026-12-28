@@ -70,6 +70,9 @@
                         <Button Style="{StaticResource GhostIconButtonStyle}" Command="{x:Bind ViewModel.ToggleFlagCommand}" ToolTipService.ToolTip="フラグ (Ctrl+G)" AutomationProperties.Name="フラグ">
                             <FontIcon Glyph="&#xE129;" FontSize="16" />
                         </Button>
+                        <Button Style="{StaticResource GhostIconButtonStyle}" Click="OnPrintClick" ToolTipService.ToolTip="印刷 / PDF に保存 (Ctrl+P)" AutomationProperties.Name="印刷">
+                            <FontIcon Glyph="&#xE749;" FontSize="16" />
+                        </Button>
                         <Button Style="{StaticResource GhostIconButtonStyle}" Click="OnArchiveClick" ToolTipService.ToolTip="アーカイブ (Ctrl+E)" AutomationProperties.Name="アーカイブ">
                             <FontIcon Glyph="&#xE7B8;" FontSize="16" />
                         </Button>

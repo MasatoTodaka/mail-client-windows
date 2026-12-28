@@ -39,7 +39,7 @@ public sealed partial class MessageListView : UserControl
     // What a shortcut is about: the selection if there are several, otherwise the open message,
     // which needn't be selected (or even listed) here.
     public IReadOnlyList<MailMessage> TargetsFor(MailMessage? openMessage) =>
-        SelectedMessages is { Count: > 1 } several ? several : openMessage is null ? [] : [openMessage];
+        SelectedMessages is { Count: > 1 } several ? ViewModel.WithConversations(several) : openMessage is null ? [] : [openMessage];
 
     public void FocusSearch() => SearchBox.Focus(FocusState.Keyboard);
 
@@ -86,6 +86,14 @@ public sealed partial class MessageListView : UserControl
             ViewModel.SelectMessageCommand.Execute(result.Message);
     }
 
+    public static Thickness RowMargin(bool isConversationChild) => new(isConversationChild ? 28 : 0, 0, 0, 0);
+
+    private async void OnToggleConversationClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: MailMessage message })
+            await ViewModel.ToggleConversationAsync(message);
+    }
+
     private Visibility EmptyTrashVisibility(bool isTrash, bool isSearchActive) =>
         isTrash && !isSearchActive ? Visibility.Visible : Visibility.Collapsed;
 
@@ -106,6 +114,7 @@ public sealed partial class MessageListView : UserControl
             messages = [message];
         }
 
+        messages = ViewModel.WithConversations(messages);
         var menu = new MenuFlyout();
         var count = messages.Count > 1 ? $" ({messages.Count}件)" : string.Empty;
 
