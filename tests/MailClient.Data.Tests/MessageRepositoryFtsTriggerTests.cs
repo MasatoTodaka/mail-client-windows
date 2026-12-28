@@ -77,6 +77,21 @@ public sealed class MessageRepositoryFtsTriggerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AKnownReplyAddress_IsNotForgotten()
+    {
+        var messages = new MessageRepository(_db);
+        var message = NewMessage(Guid.NewGuid(), uid: 1, subject: "list");
+        await messages.SaveAsync(message, default);
+        Assert.Null((await messages.GetByIdAsync(message.Id, default))!.ReplyTo);
+        message.ReplyTo = "list@x";
+        await messages.SaveAsync(message, default);
+        message.ReplyTo = null; // an instance loaded earlier
+        await messages.SaveAsync(message, default);
+        Assert.Equal("list@x", (await messages.GetByIdAsync(message.Id, default))!.ReplyTo);
+        Assert.Equal("list@x", (await new FtsSearchIndex(_db).SearchAsync("list", null, 1, default)).Single().Message.ReplyTo);
+    }
+
+    [Fact]
     public async Task Attachments_AreUnknownUntilSaved_AndSurviveAMessageUpdate()
     {
         var messages = new MessageRepository(_db);

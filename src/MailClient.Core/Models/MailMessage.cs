@@ -26,6 +26,7 @@ public sealed class MailMessage : INotifyPropertyChanged
     public required string FromAddress { get; set; }
     public required string ToRecipients { get; set; } // ';'-joined address list
     public string? CcRecipients { get; set; }
+    public string? ReplyTo { get; set; } // where replies should go, usually FromAddress; null = not known
 
     public required DateTimeOffset Date { get; set; }
 
