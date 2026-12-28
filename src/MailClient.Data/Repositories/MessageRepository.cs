@@ -316,6 +316,18 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task SetReplyHeadersAsync(Guid id, string replyTo, string unsubscribe, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE messages SET reply_to = $replyTo, unsubscribe = $unsubscribe WHERE id = $id;";
+        command.Parameters.AddWithValue("$replyTo", replyTo);
+        command.Parameters.AddWithValue("$unsubscribe", unsubscribe);
+        command.Parameters.AddWithValue("$id", id.ToString());
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     public async Task MoveAsync(Guid id, Guid folderId, CancellationToken ct)
     {
         await using var connection = db.CreateConnection();

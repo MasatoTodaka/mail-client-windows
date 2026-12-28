@@ -3,6 +3,7 @@ using System.Text.Json;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Events;
 using MailClient.Core.Models;
+using MailKit;
 
 namespace MailClient.Mail.Sync;
 
@@ -284,6 +285,20 @@ public sealed class OutboxProcessor(
             return;
 
         var target = await ImapNameAsync(message.FolderId, ct);
+        try
+        {
+            await ApplyMoveAsync(client, message, target, ct);
+        }
+        catch (FolderNotFoundException ex) when (ex.FolderName == target)
+        {
+            // Deleted or renamed on another device. Trying again won't help, and the message, which is
+            // where it was on the server, would never be seen here again.
+            await messageStore.MoveAsync(message.Id, message.ServerFolderId, ct);
+        }
+    }
+
+    private async Task ApplyMoveAsync(IImapAccountClient client, MailMessage message, string target, CancellationToken ct)
+    {
         uint? newUid;
         if (await client.FindUidAsync(await ImapNameAsync(message.ServerFolderId, ct), message, ct) is { } uid)
         {

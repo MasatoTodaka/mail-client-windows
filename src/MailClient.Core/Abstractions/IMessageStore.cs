@@ -41,6 +41,8 @@ public interface IMessageStore
     Task SaveAsync(MailMessage message, CancellationToken ct);
 
     // Shows the message in another folder; its location on the server stays what it was.
+    // Nothing else, as the message may have been changed or deleted since it was loaded.
+    Task SetReplyHeadersAsync(Guid id, string replyTo, string unsubscribe, CancellationToken ct);
     Task MoveAsync(Guid id, Guid folderId, CancellationToken ct);
 
     // Records where the message is on the server. If a sync has meanwhile stored the same server

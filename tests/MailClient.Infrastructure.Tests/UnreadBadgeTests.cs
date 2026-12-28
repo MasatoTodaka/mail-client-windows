@@ -50,7 +50,7 @@ public sealed class UnreadBadgeTests : IAsyncLifetime
         var sync = new MailSyncService(
             accounts, _folders, _messages, credentials, new SettingsRepository(db), () => throw new InvalidOperationException());
         _actions = new MessageActionService(_messages, _folders, outbox, outboxProcessor, sync);
-        _rules = new MailRuleEngine(ruleStore, _messages, sync, outbox, outboxProcessor, Fake<IMessageTextSource>());
+        _rules = new MailRuleEngine(ruleStore, _messages, _folders, sync, outbox, outboxProcessor, Fake<IMessageTextSource>());
         await ruleStore.SaveAsync(new MailRule
         {
             Id = Guid.NewGuid(), AccountId = _account.Id, SubjectContains = "rule", TargetFolderId = _trash.Id,

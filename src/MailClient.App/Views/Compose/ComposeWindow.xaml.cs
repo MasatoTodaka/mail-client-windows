@@ -183,7 +183,7 @@ public sealed partial class ComposeWindow : Window
 
     private static readonly Dictionary<Guid, ComposeWindow> OpenDrafts = [];
 
-    public static void OpenDraft(Draft draft)
+    public static void OpenDraft(Draft draft, string? notice = null)
     {
         // Two windows on the same draft would overwrite each other's changes.
         if (OpenDrafts.TryGetValue(draft.Id, out var open))
@@ -194,6 +194,7 @@ public sealed partial class ComposeWindow : Window
 
         var viewModel = App.Services.GetRequiredService<ComposeViewModel>();
         viewModel.Open(draft);
+        viewModel.ErrorMessage ??= notice;
         var window = OpenDrafts[draft.Id] = new ComposeWindow(viewModel);
         window.Closed += (_, _) => OpenDrafts.Remove(draft.Id);
         window.Activate();

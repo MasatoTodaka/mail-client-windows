@@ -112,14 +112,16 @@ public sealed partial class MessageListViewModel : ViewModelBase
     // The user's own replies are part of a conversation, but their folder may never have been opened.
     private async Task SyncSentAsync()
     {
-        try
+        foreach (var sentFolderId in _sentFolderIds)
         {
-            foreach (var sentFolderId in _sentFolderIds)
+            try
+            {
                 await _syncService.SyncFolderAsync(sentFolderId, SyncDepth.RecentOnly, CancellationToken.None);
-        }
-        catch
-        {
-            // Offline: goes by what is stored.
+            }
+            catch
+            {
+                // Offline: what is stored has to do.
+            }
         }
     }
 

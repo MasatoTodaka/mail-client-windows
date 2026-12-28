@@ -464,6 +464,25 @@ public sealed partial class ComposeViewModel(
     // scheduledFor: null = now.
     private async Task SendAsync(DateTimeOffset? scheduledFor)
     {
+        // "Now" and "later" are commands of their own, which don't wait for each other.
+        if (_isSending || _isFinished)
+            return;
+
+        _isSending = true;
+        try
+        {
+            await QueueAsync(scheduledFor);
+        }
+        finally
+        {
+            _isSending = false;
+        }
+    }
+
+    private bool _isSending;
+
+    private async Task QueueAsync(DateTimeOffset? scheduledFor)
+    {
         ErrorMessage = null;
 
         var recipients = SplitAddresses(To).Concat(SplitAddresses(Cc)).Concat(SplitAddresses(Bcc)).ToList();

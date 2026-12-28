@@ -118,7 +118,8 @@ public sealed partial class SidebarViewModel : ViewModelBase
             var existingFolders = await _folderStore.GetByAccountAsync(node.Account.Id, CancellationToken.None);
             var existingByFullName = existingFolders
                 .Where(f => f.ImapFullName is not null)
-                .ToDictionary(f => f.ImapFullName!);
+                .GroupBy(f => f.ImapFullName!)
+                .ToDictionary(g => g.Key, g => g.First()); // a duplicate must not lock the user out
             // Newly-discovered folders append after whatever the user has already arranged,
             // rather than defaulting to sort_order 0 and jumping to the front.
             var nextNewSortOrder = existingFolders.Count == 0 ? 0 : existingFolders.Max(f => f.SortOrder) + 1;

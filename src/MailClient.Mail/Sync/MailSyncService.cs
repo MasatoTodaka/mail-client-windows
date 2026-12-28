@@ -205,24 +205,10 @@ public sealed class MailSyncService(
             // need SyncDepth.Full.
             var (totalCount, unreadCount) = await messageStore.GetFolderCountsAsync(folder.Id, ct);
 
-            var updatedFolder = new MailFolder
-            {
-                Id = folder.Id,
-                AccountId = folder.AccountId,
-                ImapFullName = folder.ImapFullName,
-                DisplayName = folder.DisplayName,
-                SpecialUse = folder.SpecialUse,
-                ParentFolderId = folder.ParentFolderId,
-                // Kept as it was, the next RecentOnly sync does the check.
-                UidValidity = depth == SyncDepth.RecentOnly && uidsAreCurrent ? uidValidity : folder.UidValidity,
-                UidNext = uidNext,
-                HighestModSeq = folder.HighestModSeq,
-                UnreadCount = unreadCount,
-                TotalCount = totalCount,
-                LastSyncedAt = DateTimeOffset.UtcNow,
-                SortOrder = folder.SortOrder,
-            };
-            await folderStore.SaveAsync(updatedFolder, ct);
+            // UIDVALIDITY: kept as it was, the next RecentOnly sync does the check.
+            await folderStore.SetSyncStateAsync(
+                folder.Id, depth == SyncDepth.RecentOnly && uidsAreCurrent ? uidValidity : folder.UidValidity, uidNext,
+                unreadCount, totalCount, ct);
 
             FolderCountsChanged?.Invoke(this, new FolderCountsChangedEventArgs(folder.Id, unreadCount, totalCount));
             SyncProgressChanged?.Invoke(this, new SyncProgressEventArgs(account.Id, folder.Id, "同期完了", isComplete: true));

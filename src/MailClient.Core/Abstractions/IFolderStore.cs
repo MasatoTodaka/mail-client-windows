@@ -14,6 +14,9 @@ public interface IFolderStore
     // update, and returns the resulting counts (never below 0). null = no such folder.
     Task<(int Unread, int Total)?> AdjustCountsAsync(Guid folderId, int unreadDelta, int totalDelta, CancellationToken ct);
 
+    // What a sync has found out. Only that: the folder may have been renamed or deleted meanwhile.
+    Task SetSyncStateAsync(Guid folderId, uint uidValidity, uint uidNext, int unreadCount, int totalCount, CancellationToken ct);
+
     // Follows a renaming on the server, which gives the folders inside it a new path as well.
     Task RenameAsync(MailFolder folder, string newFullName, char separator, string newDisplayName, CancellationToken ct);
 
