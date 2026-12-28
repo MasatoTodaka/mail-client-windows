@@ -1,5 +1,6 @@
 using MailClient.App.Views;
 using MailClient.Core.Abstractions;
+using MailClient.ViewModels.Common;
 using MailClient.ViewModels.Compose;
 using MailClient.ViewModels.Shell;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +17,7 @@ namespace MailClient.App;
 public sealed partial class MainWindow : Window
 {
     public MainViewModel ViewModel { get; }
+    public UndoViewModel Undo { get; }
 
     // Tracked so App can decide whether a new-mail event should become a toast (window in the
     // background) or is already visible to the user (window focused).
@@ -24,6 +26,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         ViewModel = App.Services.GetRequiredService<MainViewModel>();
+        Undo = App.Services.GetRequiredService<UndoViewModel>();
 
         InitializeComponent();
 
@@ -77,6 +80,9 @@ public sealed partial class MainWindow : Window
             if (ReadingPane.ViewModel.SelectedMessage is { } open && ids.Contains(open.Id))
                 ReadingPane.ViewModel.Close();
         };
+        ReadingPane.DeleteRequested += async (_, message) => await MessageList.DeleteAsync([message], goOn: true);
+        ReadingPane.ArchiveRequested += async (_, message) =>
+            await MessageList.RemoveAndGoOnAsync([message], MessageList.ViewModel.ArchiveAsync);
         RootGrid.KeyDown += OnKeyDown;
         ReadingPane.ViewModel.MessageStateChanged += async (_, _) => await MessageList.ViewModel.RefreshCurrentAsync();
     }
@@ -101,9 +107,10 @@ public sealed partial class MainWindow : Window
             (VirtualKey.F, true, false) => () => { MessageList.FocusSearch(); return Task.CompletedTask; },
             (VirtualKey.J, false, false) => () => { MessageList.SelectAdjacent(1); return Task.CompletedTask; },
             (VirtualKey.K, false, false) => () => { MessageList.SelectAdjacent(-1); return Task.CompletedTask; },
+            (VirtualKey.Z, true, false) when !isTyping && Undo.IsVisible => () => Undo.UndoCommand.ExecuteAsync(null),
             // While typing a search, nothing may happen to the open message.
             _ when isTyping || targets.Count == 0 => null,
-            (VirtualKey.Delete, false, false) => () => MessageList.RemoveAndGoOnAsync(targets, list.DeleteAsync),
+            (VirtualKey.Delete, false, false) => () => MessageList.DeleteAsync(targets, goOn: true),
             (VirtualKey.E, true, false) => () => MessageList.RemoveAndGoOnAsync(targets, list.ArchiveAsync),
             (VirtualKey.U, true, false) => () => list.ToggleReadAsync(targets),
             (VirtualKey.G, true, false) => () => list.ToggleFlagAsync(targets),
@@ -126,6 +133,8 @@ public sealed partial class MainWindow : Window
             list.ErrorMessage = $"操作に失敗しました: {ex.Message}";
         }
     }
+
+    private Visibility BoolVisibility(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
 
     // Entry point for toast activation: open the given message in the reading pane.
     public async Task OpenMessageAsync(Guid messageId)

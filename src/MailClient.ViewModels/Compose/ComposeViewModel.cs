@@ -27,6 +27,11 @@ public sealed partial class ComposeViewModel(
 
     private static readonly TimeSpan AutoSaveDelay = TimeSpan.FromSeconds(2);
 
+    // Time to notice a mistake, during which sending can be taken back.
+    public static readonly TimeSpan SendDelay = TimeSpan.FromSeconds(10);
+
+    public OutboxAction? QueuedAction { get; private set; }
+
     private Guid _accountId;
     private ReplyContext? _reply;
     private string _signatureBlock = string.Empty;
@@ -452,6 +457,7 @@ public sealed partial class ComposeViewModel(
                 Type = OutboxActionType.SendMessage,
                 PayloadJson = JsonSerializer.Serialize(new OutboxSendPayload(emlPath, _reply?.AnswersMessageId)),
                 CreatedAt = DateTimeOffset.UtcNow,
+                NotBefore = DateTimeOffset.UtcNow + SendDelay,
             };
             await outboxStore.EnqueueAsync(action, CancellationToken.None);
             _ = outboxProcessor.ProcessAsync(account.Id, CancellationToken.None);
@@ -464,6 +470,7 @@ public sealed partial class ComposeViewModel(
             {
                 _isFinished = true; // a leftover draft must not make the message look unsent
             }
+            QueuedAction = action;
             IsQueued = true;
         }
         catch (Exception ex)

@@ -5,8 +5,8 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
-    Title="アカウントを追加"
-    PrimaryButtonText="追加"
+    Title="{x:Bind ViewModel.Title}"
+    PrimaryButtonText="{x:Bind ViewModel.SaveText}"
     CloseButtonText="キャンセル"
     DefaultButton="Primary"
     PrimaryButtonClick="OnPrimaryButtonClick">
@@ -47,7 +47,7 @@
             </Grid>
             <TextBox Header="ユーザー名" Text="{x:Bind ViewModel.SmtpUsername, Mode=TwoWay}" />
 
-            <PasswordBox Header="パスワード" Password="{x:Bind ViewModel.Password, Mode=TwoWay}" Margin="0,8,0,0" />
+            <PasswordBox Header="パスワード" PlaceholderText="{x:Bind ViewModel.PasswordHint}" Password="{x:Bind ViewModel.Password, Mode=TwoWay}" Margin="0,8,0,0" />
         </StackPanel>
     </ScrollViewer>
 </ContentDialog>

@@ -48,6 +48,29 @@
             <shell:MessageListView x:Name="MessageList" Grid.Column="1" />
             <shell:ReadingPaneView x:Name="ReadingPane" Grid.Column="2" />
         </Grid>
+
+        <Border
+            Grid.Row="1"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Bottom"
+            Margin="0,0,0,28"
+            Padding="18,8,8,8"
+            CornerRadius="14"
+            Background="{ThemeResource TextPrimaryBrush}"
+            Visibility="{x:Bind BoolVisibility(Undo.IsVisible), Mode=OneWay}">
+            <StackPanel Orientation="Horizontal" Spacing="14">
+                <TextBlock
+                    Text="{x:Bind Undo.Text, Mode=OneWay}"
+                    Foreground="{ThemeResource AppBackgroundBrush}"
+                    VerticalAlignment="Center"
+                    AutomationProperties.LiveSetting="Polite" />
+                <Button
+                    Content="{x:Bind Undo.ActionText, Mode=OneWay}"
+                    Command="{x:Bind Undo.UndoCommand}"
+                    Style="{ThemeResource AccentButtonStyle}"
+                    ToolTipService.ToolTip="Ctrl+Z" />
+            </StackPanel>
+        </Border>
     </Grid>
     </ContentControl>
 </Window>

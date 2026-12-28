@@ -21,13 +21,14 @@ public sealed partial class OutgoingWindow : Window
         _ = ViewModel.RefreshAsync();
     }
 
-    public static void ShowSingle()
+    public static void ShowSingle(string? error = null)
     {
         if (_open is null)
         {
             _open = new OutgoingWindow();
             _open.Closed += (_, _) => _open = null;
         }
+        _open.ViewModel.ErrorMessage = error;
         _open.Activate();
     }
 

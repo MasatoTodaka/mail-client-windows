@@ -24,6 +24,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
     private readonly IUiDispatcher _uiDispatcher;
     private readonly MessageActionService _messageActions;
     private readonly ISenderLogoService _senderLogoService;
+    private readonly UndoViewModel _undo;
     private MailFolder? _currentFolder;
     private DateTimeOffset _lastCatchUp; // of _currentFolder
 
@@ -38,7 +39,8 @@ public sealed partial class MessageListViewModel : ViewModelBase
         IMailSyncService syncService,
         IUiDispatcher uiDispatcher,
         MessageActionService messageActions,
-        ISenderLogoService senderLogoService)
+        ISenderLogoService senderLogoService,
+        UndoViewModel undo)
     {
         _messageStore = messageStore;
         _folderStore = folderStore;
@@ -46,6 +48,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
         _uiDispatcher = uiDispatcher;
         _messageActions = messageActions;
         _senderLogoService = senderLogoService;
+        _undo = undo;
         _syncService.FolderSynced += OnFolderSynced;
     }
 
@@ -59,6 +62,9 @@ public sealed partial class MessageListViewModel : ViewModelBase
     [ObservableProperty]
     private bool _canLoadMore = true;
 
+    [ObservableProperty]
+    private bool _isTrash;
+
     public event EventHandler<MailMessage>? MessageSelected;
 
     [RelayCommand]
@@ -70,6 +76,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
         _limit = PageSize;
         _isOldestLoaded = false;
         FolderDisplayName = folder.DisplayName;
+        IsTrash = folder.SpecialUse == MailFolderSpecialUse.Trash;
         ErrorMessage = null;
         IsBusy = true;
         try
@@ -402,6 +409,8 @@ public sealed partial class MessageListViewModel : ViewModelBase
     // Raised with the ids of messages that have left their folder, from here (not the reading pane).
     public event EventHandler<IReadOnlyCollection<Guid>>? MessagesMoved;
 
+    private static readonly TimeSpan UndoTime = TimeSpan.FromSeconds(10);
+
     // Being moved right now. Holding down Delete must not move the same message twice.
     private readonly HashSet<Guid> _moving = [];
 
@@ -432,32 +441,104 @@ public sealed partial class MessageListViewModel : ViewModelBase
 
     // These three return false if a message had to stay, with the reason in ErrorMessage.
     public Task<bool> DeleteAsync(IReadOnlyList<MailMessage> messages) =>
-        MoveAsync(messages, m => _messageActions.MoveToSpecialFolderAsync(m, MailFolderSpecialUse.Trash, CancellationToken.None));
+        MoveAsync(messages, "ゴミ箱に移動しました", m => _messageActions.MoveToSpecialFolderAsync(m, MailFolderSpecialUse.Trash, CancellationToken.None));
 
     public Task<bool> ArchiveAsync(IReadOnlyList<MailMessage> messages) =>
-        MoveAsync(messages, m => _messageActions.MoveToSpecialFolderAsync(m, MailFolderSpecialUse.Archive, CancellationToken.None));
+        MoveAsync(messages, "アーカイブしました", m => _messageActions.MoveToSpecialFolderAsync(m, MailFolderSpecialUse.Archive, CancellationToken.None));
 
     public Task<bool> MoveAsync(IReadOnlyList<MailMessage> messages, MailFolder target) =>
         MoveAsync(
             messages.Where(m => m.FolderId != target.Id).ToList(),
+            $"「{target.DisplayName}」に移動しました",
             m => _messageActions.MoveToFolderAsync(m, target, CancellationToken.None));
 
-    private async Task<bool> MoveAsync(IReadOnlyList<MailMessage> messages, Func<MailMessage, Task<string?>> move)
+    public Task<bool> SetJunkAsync(IReadOnlyList<MailMessage> messages, bool isJunk) => isJunk
+        ? MoveAsync(messages, "迷惑メールに移動しました", m => _messageActions.MoveToSpecialFolderAsync(m, MailFolderSpecialUse.Junk, CancellationToken.None))
+        : MoveAsync(messages, "受信トレイに戻しました", m => _messageActions.MoveToSpecialFolderAsync(m, MailFolderSpecialUse.Inbox, CancellationToken.None));
+
+    // No way back, so the view asks first.
+    public Task<bool> DeletePermanentlyAsync(IReadOnlyList<MailMessage> messages) =>
+        MoveAsync(messages, null, async m =>
+        {
+            await _messageActions.DeletePermanentlyAsync(m, CancellationToken.None);
+            return null;
+        });
+
+    // The kind of folder all of the messages are in; None if they are in different ones.
+    public async Task<MailFolderSpecialUse> GetCommonUseAsync(IReadOnlyList<MailMessage> messages)
+    {
+        var uses = new HashSet<MailFolderSpecialUse>();
+        foreach (var folderId in messages.Select(m => m.FolderId).Distinct())
+            uses.Add((await _folderStore.GetByIdAsync(folderId, CancellationToken.None))?.SpecialUse ?? MailFolderSpecialUse.None);
+        return uses.Count == 1 ? uses.Single() : MailFolderSpecialUse.None;
+    }
+
+    [RelayCommand]
+    private async Task EmptyTrashAsync()
+    {
+        if (_currentFolder is not { SpecialUse: MailFolderSpecialUse.Trash } trash)
+            return;
+
+        ErrorMessage = null;
+        IsBusy = true;
+        var ids = Messages.Select(m => m.Id).ToList();
+        try
+        {
+            await _messageActions.EmptyFolderAsync(trash, CancellationToken.None);
+            MessagesMoved?.Invoke(this, ids);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"ゴミ箱を空にできませんでした: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+            await RefreshCurrentAsync();
+        }
+    }
+
+    private async Task UndoMoveAsync(IReadOnlyList<(Guid Id, Guid FolderId)> moved)
+    {
+        string? firstError = null;
+        foreach (var (id, folderId) in moved)
+        {
+            try
+            {
+                var error = await _messageActions.MoveBackAsync(id, folderId, CancellationToken.None);
+                firstError ??= error;
+            }
+            catch (Exception ex)
+            {
+                firstError ??= $"元に戻せませんでした: {ex.Message}";
+            }
+        }
+        ErrorMessage = firstError;
+        await RefreshCurrentAsync();
+    }
+
+    // description: what to say when offering to undo it; null = can't be undone.
+    private async Task<bool> MoveAsync(IReadOnlyList<MailMessage> messages, string? description, Func<MailMessage, Task<string?>> move)
     {
         var mine = messages.Where(m => _moving.Add(m.Id)).ToList();
         if (mine.Count == 0)
             return true; // under way already
 
-        var moved = new List<Guid>();
+        var moved = new List<(Guid Id, Guid FolderId)>();
         try
         {
             return await ForEachAsync(mine, async m =>
             {
                 var error = await move(m);
                 if (error is null)
-                    moved.Add(m.Id);
+                    moved.Add((m.Id, m.FolderId));
                 return error;
-            }, () => MessagesMoved?.Invoke(this, moved));
+            }, () =>
+            {
+                MessagesMoved?.Invoke(this, moved.Select(m => m.Id).ToList());
+                if (description is not null && moved.Count > 0)
+                    _undo.Offer(moved.Count == 1 ? description : $"{moved.Count}件を{description}", "元に戻す", UndoTime, () => UndoMoveAsync(moved));
+            });
         }
         finally
         {

@@ -193,6 +193,58 @@ public sealed class OutboxProcessorTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_root, "a.eml")));
     }
 
+    [Fact]
+    public async Task AHeldBackMessage_GoesOutWhenItsTimeHasCome_AndHoldsUpNothingElse()
+    {
+        var smtp = new Sender(_ => null);
+        List<string> calls = [];
+        var (processor, outbox, _, account, original) = await CreateAsync(smtp, () => true, calls);
+        var first = Assert.Single(await outbox.GetUnsentAsync(default));
+        await outbox.MarkSucceededAsync(first.Id, default);
+        await outbox.EnqueueAsync(new OutboxAction
+        {
+            Id = first.Id, AccountId = account.Id, Type = first.Type, PayloadJson = first.PayloadJson,
+            CreatedAt = first.CreatedAt, NotBefore = DateTimeOffset.UtcNow.AddSeconds(1.5),
+        }, default);
+        await outbox.EnqueueAsync(new OutboxAction
+        {
+            Id = Guid.NewGuid(), AccountId = account.Id, Type = OutboxActionType.MarkAnswered, MessageId = original.Id,
+            CreatedAt = DateTimeOffset.UtcNow,
+        }, default);
+
+        await processor.ProcessAsync(account.Id, default);
+        Assert.Equal((0, 1), (smtp.Attempts, calls.Count));
+        await WaitForAsync(() => smtp.Attempts > 0);
+        await WaitForAsync(() => outbox.GetPendingAsync(account.Id, default).Result.Count == 0);
+        Assert.Equal(1, smtp.Attempts);
+    }
+
+    [Fact]
+    public async Task AHeldBackMessage_CanBeTakenBack_OrSentAtOnce()
+    {
+        foreach (var takeBack in new[] { true, false })
+        {
+            var smtp = new Sender(_ => null);
+            var (processor, outbox, _, account, _) = await CreateAsync(smtp, () => true, []);
+            var first = Assert.Single(await outbox.GetUnsentAsync(default));
+            await outbox.MarkSucceededAsync(first.Id, default);
+            first.NotBefore = DateTimeOffset.UtcNow.AddMinutes(1);
+            await outbox.EnqueueAsync(first, default);
+            await processor.ProcessAsync(account.Id, default);
+            Assert.Equal(0, smtp.Attempts);
+
+            if (takeBack)
+                Assert.True(await processor.CancelSendAsync(first, default));
+            else
+                await outbox.UnblockAsync(first.Id, default);
+            await processor.ProcessAsync(account.Id, default);
+            Assert.Equal(takeBack ? 0 : 1, smtp.Attempts);
+            Assert.Empty(await outbox.GetUnsentAsync(default));
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(Path.Combine(_root, "test.db"));
+        }
+    }
+
     private static async Task WaitForAsync(Func<bool> condition)
     {
         for (var i = 0; i < 200 && !condition(); i++)

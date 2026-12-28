@@ -18,10 +18,10 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
         command.CommandText = """
             INSERT INTO outbox_actions (
                 id, account_id, type, message_id, target_folder_id, payload_json,
-                created_at, attempt_count, last_error, is_blocked)
+                created_at, attempt_count, last_error, is_blocked, not_before)
             VALUES (
                 $id, $accountId, $type, $messageId, $targetFolderId, $payloadJson,
-                $createdAt, $attemptCount, $lastError, $isBlocked);
+                $createdAt, $attemptCount, $lastError, $isBlocked, $notBefore);
             """;
         command.Parameters.AddWithValue("$id", action.Id.ToString());
         command.Parameters.AddWithValue("$accountId", action.AccountId.ToString());
@@ -33,6 +33,7 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
         command.Parameters.AddWithValue("$attemptCount", action.AttemptCount);
         command.Parameters.AddWithValue("$lastError", (object?)action.LastError ?? DBNull.Value);
         command.Parameters.AddWithValue("$isBlocked", action.IsBlocked);
+        command.Parameters.AddWithValue("$notBefore", (object?)action.NotBefore?.ToString("o") ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(ct);
     }
 
@@ -82,7 +83,7 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE outbox_actions SET is_blocked = 0 WHERE id = $id;";
+        command.CommandText = "UPDATE outbox_actions SET is_blocked = 0, not_before = NULL WHERE id = $id;";
         command.Parameters.AddWithValue("$id", actionId.ToString());
         await command.ExecuteNonQueryAsync(ct);
     }
@@ -124,6 +125,8 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
             CreatedAt = DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("created_at")), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
             AttemptCount = (int)reader.GetInt64(reader.GetOrdinal("attempt_count")),
             LastError = GetNullableString("last_error"),
+            NotBefore = GetNullableString("not_before") is { } notBefore
+                ? DateTimeOffset.Parse(notBefore, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) : null,
             IsBlocked = reader.GetInt64(reader.GetOrdinal("is_blocked")) != 0,
         };
     }

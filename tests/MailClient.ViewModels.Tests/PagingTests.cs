@@ -40,7 +40,7 @@ public sealed class PagingTests
         });
         var folders = new FakeFolderStore();
         _viewModel = new MessageListViewModel(store, folders, sync, new FakeUiDispatcher(),
-            new MessageActionService(store, folders, new FakeOutboxStore(), new FakeOutboxProcessor(), sync), new FakeSenderLogoService());
+            new MessageActionService(store, folders, new FakeOutboxStore(), new FakeOutboxProcessor(), sync), new FakeSenderLogoService(), new UndoViewModel());
     }
 
     private MailMessage Message(uint uid) => new()

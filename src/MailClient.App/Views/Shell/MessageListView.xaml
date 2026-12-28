@@ -40,6 +40,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock
                     Text="{x:Bind ViewModel.FolderDisplayName, Mode=OneWay}"
@@ -51,6 +52,13 @@
                     FontSize="26"
                     FontWeight="Bold"
                     Visibility="{x:Bind SearchViewModel.IsSearchActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                <Button
+                    Grid.Column="2"
+                    Content="空にする"
+                    Click="OnEmptyTrashClick"
+                    Margin="8,0,0,0"
+                    AutomationProperties.Name="ゴミ箱を空にする"
+                    Visibility="{x:Bind EmptyTrashVisibility(ViewModel.IsTrash, SearchViewModel.IsSearchActive), Mode=OneWay}" />
                 <ProgressRing Grid.Column="1" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Width="18" Height="18" VerticalAlignment="Center" />
             </Grid>
             <AutoSuggestBox

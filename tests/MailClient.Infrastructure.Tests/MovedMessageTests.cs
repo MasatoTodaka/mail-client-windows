@@ -113,6 +113,84 @@ public sealed class MovedMessageTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UndoingAMove_WorksBeforeAndAfterItReachedTheServer()
+    {
+        foreach (var isOnline in new[] { true, false })
+        {
+            _server.Online = isOnline;
+            await MoveAsync("target", _trash);
+            await SettleAsync();
+            Assert.Null(await _actions.MoveBackAsync((await LocalAsync("target")).Id, _inbox.Id, default));
+            _server.Online = true;
+            await SettleAsync();
+            Assert.Equal(["target"], _server.Ids("INBOX"));
+            Assert.Equal(["other-trash"], _server.Ids("Trash"));
+            Assert.Equal(["target"], await LocalIdsAsync(_inbox));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeletingForGood_HidesAtOnce_AndTakesOnlyThatMessage(bool isMoveKnown)
+    {
+        _server.Online = isMoveKnown;
+        await MoveAsync("target", _trash);
+        await SettleAsync();
+        _server.Online = false;
+        await _actions.DeletePermanentlyAsync(await LocalAsync("target"), default);
+        await SettleAsync();
+        Assert.Equal(["other-trash"], await LocalIdsAsync(_trash));
+        Assert.Equal((1, 1), await _messages.GetFolderCountsAsync(_trash.Id, default));
+
+        // A sync in between must not bring it back.
+        _server.Online = true;
+        await _sync.SyncFolderAsync(_trash.Id, SyncDepth.RecentOnly, default);
+        await _sync.SyncFolderAsync(_inbox.Id, SyncDepth.RecentOnly, default);
+        Assert.Equal(["other-trash"], await LocalIdsAsync(_trash));
+        Assert.Empty(await LocalIdsAsync(_inbox));
+
+        await SettleAsync();
+        Assert.Equal(["other-trash"], _server.Ids("Trash"));
+        Assert.Empty(_server.Ids("INBOX"));
+        Assert.Equal(["other-archive"], _server.Ids("Archive"));
+        Assert.Empty(await _outbox.GetPendingAsync(_account.Id, default));
+    }
+
+    [Fact]
+    public async Task EmptyingTheTrash_TakesWhatWasNeverLoaded_ButNotWhatWasTakenOut()
+    {
+        await MoveAsync("target", _trash);
+        await SettleAsync();
+        _server.Add("Trash", "never-loaded");
+        _server.Online = false;
+        await MoveAsync("target", _inbox); // rescued, which the server doesn't know yet
+        await SettleAsync();
+        _server.Online = true;
+
+        await _sync.EmptyFolderAsync(_trash.Id, default);
+        Assert.Equal(["target"], _server.Ids("Trash"));
+        await SettleAsync();
+        Assert.Empty(_server.Ids("Trash"));
+        Assert.Equal(["target"], _server.Ids("INBOX"));
+        Assert.Equal(["target"], await LocalIdsAsync(_inbox));
+        Assert.Empty(await LocalIdsAsync(_trash));
+        Assert.Equal((0, 0), await _messages.GetFolderCountsAsync(_trash.Id, default));
+    }
+
+    [Fact]
+    public async Task EmptyingTheTrash_ChangesNothing_IfTheServerCannotBeReached()
+    {
+        _server.Online = false;
+        await Assert.ThrowsAnyAsync<Exception>(() => _sync.EmptyFolderAsync(_trash.Id, default));
+        _server.Online = true;
+        _server.ListsUids = false;
+        await Assert.ThrowsAnyAsync<Exception>(() => _sync.EmptyFolderAsync(_trash.Id, default));
+        Assert.Equal(["other-trash"], _server.Ids("Trash"));
+        Assert.Equal(["other-trash"], await LocalIdsAsync(_trash));
+    }
+
+    [Fact]
     public async Task Syncing_NeitherDuplicatesNorMovesBackAMovedMessage()
     {
         var arrived = new List<string?>();
@@ -218,7 +296,7 @@ public sealed class MovedMessageTests : IAsyncLifetime
         _sync.MessageArrived += (_, _) => arrived++;
         var list = new MessageListViewModel(
             _messages, _folders, _sync, new ImmediateDispatcher(), _actions, Stub.Of<ISenderLogoService>((method, _) =>
-                method.ReturnType == typeof(bool) ? true : Task.FromResult<string?>(null)));
+                method.ReturnType == typeof(bool) ? true : Task.FromResult<string?>(null)), new UndoViewModel());
 
         _server.Move("INBOX", "target", "Archive");
         _server.Remove("Archive", "other-archive");
@@ -402,7 +480,7 @@ public sealed class MovedMessageTests : IAsyncLifetime
     {
         var list = new MessageListViewModel(
             _messages, _folders, _sync, new ImmediateDispatcher(), _actions, Stub.Of<ISenderLogoService>((method, _) =>
-                method.ReturnType == typeof(bool) ? true : Task.FromResult<string?>(null)));
+                method.ReturnType == typeof(bool) ? true : Task.FromResult<string?>(null)), new UndoViewModel());
         await list.LoadAsync((await _folders.GetByIdAsync(_archive.Id, default))!);
         await WaitUntilAsync(() => list.Messages.Count == 1);
         _server.Find("Archive", "other-archive").Seen = true;
@@ -579,6 +657,9 @@ public sealed class MovedMessageTests : IAsyncLifetime
                 case "SetFlagsAsync":
                     if (ByUid((uint)args[1]!) is { } changed)
                         (changed.Seen, changed.Flagged) = ((bool?)args[2] ?? changed.Seen, (bool?)args[3] ?? changed.Flagged);
+                    return Task.CompletedTask;
+                case "DeleteAsync":
+                    _folders[(string)args[0]!].RemoveAll(e => ((IReadOnlyCollection<uint>)args[1]!).Contains(e.Uid));
                     return Task.CompletedTask;
                 case "MoveAsync":
                     // Like a real server, silently does nothing for a UID that doesn't exist.

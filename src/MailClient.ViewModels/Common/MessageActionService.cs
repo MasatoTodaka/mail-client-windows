@@ -84,6 +84,32 @@ public sealed class MessageActionService(
         return null;
     }
 
+    public async Task DeletePermanentlyAsync(MailMessage message, CancellationToken ct)
+    {
+        await messageStore.MarkDeletedAsync(message.Id, ct);
+        await mailSyncService.AdjustFolderCountsAsync(message.FolderId, message.IsRead ? 0 : -1, -1, ct);
+        await EnqueueOutboxActionAsync(message.AccountId, OutboxActionType.Delete, message.Id, targetFolderId: null);
+        if (message.IsFlagged)
+            await mailSyncService.RefreshFlaggedFolderCountAsync(message.AccountId, ct);
+    }
+
+    // Back to where they were, going by the stored state: the caller's instances predate the move.
+    public async Task<string?> MoveBackAsync(Guid messageId, Guid folderId, CancellationToken ct)
+    {
+        if (await messageStore.GetByIdAsync(messageId, ct) is not { } message)
+            return "メールが見つからないため、元に戻せませんでした。";
+        if (await folderStore.GetByIdAsync(folderId, ct) is not { } folder)
+            return "元のフォルダが見つかりません。";
+        return await MoveToFolderAsync(message, folder, ct);
+    }
+
+    public async Task EmptyFolderAsync(MailFolder folder, CancellationToken ct)
+    {
+        // First, whatever is still to be moved in or out.
+        await outboxProcessor.ProcessAsync(folder.AccountId, ct);
+        await mailSyncService.EmptyFolderAsync(folder.Id, ct);
+    }
+
     private async Task EnqueueOutboxActionAsync(
         Guid accountId, OutboxActionType type, Guid? messageId, Guid? targetFolderId)
     {
@@ -106,6 +132,8 @@ public sealed class MessageActionService(
     {
         MailFolderSpecialUse.Trash => "ゴミ箱",
         MailFolderSpecialUse.Archive => "アーカイブ",
+        MailFolderSpecialUse.Junk => "迷惑メール",
+        MailFolderSpecialUse.Inbox => "受信トレイ",
         _ => use.ToString(),
     };
 }

@@ -1,5 +1,6 @@
 using MailClient.App.Views.Shell;
 using MailClient.Core.Models;
+using MailClient.ViewModels.Common;
 using MailClient.ViewModels.Compose;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Input;
@@ -25,8 +26,13 @@ public sealed partial class ComposeWindow : Window
 
         ViewModel.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(ComposeViewModel.IsQueued) && ViewModel.IsQueued)
-                Close();
+            if (e.PropertyName != nameof(ComposeViewModel.IsQueued) || !ViewModel.IsQueued)
+                return;
+
+            if (ViewModel.QueuedAction is { } action)
+                App.Services.GetRequiredService<UndoViewModel>().Offer(
+                    "メールを送信します", "取り消す", ComposeViewModel.SendDelay, () => TakeBackAsync(action));
+            Close();
         };
 
         // Also when a text box has already turned the files down.
@@ -79,6 +85,15 @@ public sealed partial class ComposeWindow : Window
         {
             deferral.Complete();
         }
+    }
+
+    private static async Task TakeBackAsync(OutboxAction action)
+    {
+        var outgoing = App.Services.GetRequiredService<OutgoingViewModel>();
+        if (await outgoing.EditUnsentAsync(new UnsentItem(action, string.Empty, string.Empty)) is { } draft)
+            OpenDraft(draft);
+        else
+            OutgoingWindow.ShowSingle(outgoing.ErrorMessage);
     }
 
     // For a message that isn't based on another one.

@@ -38,8 +38,18 @@ public sealed partial class SettingsViewModel(
     // Raised after an account is deleted, so the sidebar can drop it without a full window reopen.
     public event EventHandler<Guid>? AccountDeleted;
 
-    // Raised after an account is added via the dialog, so the sidebar can pick it up without a full window reopen.
+    // Raised after an account is added or edited via the dialog, so the sidebar can pick it up without a full window reopen.
     public event EventHandler? AccountAdded;
+
+    // The watcher for new mail still uses the old settings; reconnecting starts a new one.
+    public async Task NotifyAccountEditedAsync(Guid accountId)
+    {
+        await mailSyncService.StopLiveUpdatesAsync(accountId);
+        AccountAdded?.Invoke(this, EventArgs.Empty);
+    }
+
+    // For the form: signature changes still being written must not be overtaken by it.
+    public Task SignatureSaved => _savingSignature;
 
     public void NotifyAccountAdded() => AccountAdded?.Invoke(this, EventArgs.Empty);
 
