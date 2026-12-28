@@ -69,7 +69,12 @@ public sealed partial class MainWindow : Window
             };
         }
 
-        Sidebar.ViewModel.FolderSelected += async (_, folder) => await MessageList.ViewModel.LoadAsync(folder);
+        Sidebar.ViewModel.FolderSelected += async (_, folder) =>
+        {
+            MessageList.SearchViewModel.Close();
+            await MessageList.ViewModel.LoadAsync(folder);
+        };
+        MessageList.ViewModel.MovesUndone += async (_, _) => await MessageList.SearchViewModel.RefreshAsync();
         MessageList.ViewModel.MessageSelected += async (_, message) => await ReadingPane.ViewModel.LoadAsync(message);
         // A reply that went out marks the original as answered.
         App.Services.GetRequiredService<IOutboxProcessor>().MessageSent += (_, _) =>

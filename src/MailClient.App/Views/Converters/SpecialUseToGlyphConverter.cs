@@ -16,6 +16,7 @@ public sealed class SpecialUseToGlyphConverter : IValueConverter
                 MailFolderSpecialUse.Junk => "",
                 MailFolderSpecialUse.Archive => "",
                 MailFolderSpecialUse.Flagged => "",
+                MailFolderSpecialUse.AllInboxes => "\uE8F2",
                 MailFolderSpecialUse.Today => "",
                 _ => "",
             }

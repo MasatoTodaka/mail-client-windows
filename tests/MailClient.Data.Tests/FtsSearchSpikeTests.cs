@@ -1,3 +1,4 @@
+using MailClient.Core.Abstractions;
 using MailClient.Data;
 using MailClient.Data.Search;
 using Microsoft.Data.Sqlite;
@@ -51,7 +52,7 @@ public sealed class FtsSearchSpikeTests : IAsyncLifetime
         await SeedMessageAsync(accountId, folderId, uid: 2, subject: "Team lunch on Friday", from: "hr@example.com");
 
         var index = new FtsSearchIndex(_db);
-        var results = await index.SearchAsync("budg", accountId: null, limit: 10, CancellationToken.None);
+        var results = await index.SearchAsync("budg", filter: null, limit: 10, CancellationToken.None);
 
         var result = Assert.Single(results);
         Assert.Equal("Quarterly budget review", result.Message.Subject);
@@ -71,7 +72,7 @@ public sealed class FtsSearchSpikeTests : IAsyncLifetime
         await SeedMessageAsync(accountB, folderB, uid: 1, subject: "Invoice attached", from: "billing@example.com");
 
         var index = new FtsSearchIndex(_db);
-        var results = await index.SearchAsync("invoice", accountId: accountA, limit: 10, CancellationToken.None);
+        var results = await index.SearchAsync("invoice", filter: new SearchFilter { AccountId = accountA }, limit: 10, CancellationToken.None);
 
         var result = Assert.Single(results);
         Assert.Equal(accountA, result.Message.AccountId);
@@ -99,7 +100,7 @@ public sealed class FtsSearchSpikeTests : IAsyncLifetime
         var id = (await index.SearchAsync("keiri", null, 10, default)).Single().Message.Id;
         await index.IndexBodyAsync(id, "経理部の田中太郎です。100%完了しました。", default);
 
-        var result = Assert.Single(await index.SearchAsync(query, accountId: null, limit: 10, CancellationToken.None));
+        var result = Assert.Single(await index.SearchAsync(query, filter: null, limit: 10, CancellationToken.None));
         Assert.Equal(id, result.Message.Id);
         Assert.Contains("[", result.Snippet);
     }

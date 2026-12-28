@@ -75,7 +75,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
     private bool _isConversationViewLoaded;
     private readonly HashSet<Guid> _expanded = []; // messages of the conversations opened out
     private Conversations? _conversations;
-    private Guid? _sentFolderId;
+    private IReadOnlyList<Guid> _sentFolderIds = [];
 
     partial void OnIsConversationViewChanged(bool value)
     {
@@ -114,7 +114,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
     {
         try
         {
-            if (_sentFolderId is { } sentFolderId)
+            foreach (var sentFolderId in _sentFolderIds)
                 await _syncService.SyncFolderAsync(sentFolderId, SyncDepth.RecentOnly, CancellationToken.None);
         }
         catch
@@ -166,7 +166,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
             // Only the inbox is watched live, so catch up with what happened to the folder since
             // it was last opened. Not awaited: what is stored locally is already on screen, and
             // OnFolderSynced updates it.
-            if (!IsVirtualFolder(folder) && !isFirstView)
+            if (HasSource(folder) && (!isFirstView || IsVirtualFolder(folder)))
                 _ = CatchUpAsync(folder);
             _ = SyncSentAsync();
         }
@@ -183,21 +183,28 @@ public sealed partial class MessageListViewModel : ViewModelBase
     // For coming back to the window: only the inbox is watched live, and not every server reports
     // read/flagged changes even there.
     public Task CatchUpIfOlderThanAsync(TimeSpan age) =>
-        _currentFolder is { } folder && !IsVirtualFolder(folder) && DateTimeOffset.UtcNow - _lastCatchUp >= age
+        _currentFolder is { } folder && HasSource(folder) && DateTimeOffset.UtcNow - _lastCatchUp >= age
             ? CatchUpAsync(folder)
             : Task.CompletedTask;
 
     private async Task CatchUpAsync(MailFolder folder)
     {
         _lastCatchUp = DateTimeOffset.UtcNow;
-        try
+        List<Guid> ids = [folder.Id];
+        if (folder.SpecialUse == MailFolderSpecialUse.AllInboxes)
+            ids = (await _folderStore.GetAllAsync(CancellationToken.None))
+                .Where(f => f.SpecialUse == MailFolderSpecialUse.Inbox).Select(f => f.Id).ToList();
+        await Task.WhenAll(ids.Select(async id => // one account being offline doesn't concern the others
         {
-            await _syncService.SyncFolderAsync(folder.Id, SyncDepth.RecentOnly, CancellationToken.None);
-        }
-        catch
-        {
-            // Offline: the stored messages stay as they are, which is not worth an error.
-        }
+            try
+            {
+                await _syncService.SyncFolderAsync(id, SyncDepth.RecentOnly, CancellationToken.None);
+            }
+            catch
+            {
+                // Offline: the stored messages stay as they are, which is not worth an error.
+            }
+        }));
     }
 
     // Shows one more page: from local storage as long as there is more, then from the server
@@ -451,33 +458,43 @@ public sealed partial class MessageListViewModel : ViewModelBase
         {
             MailFolderSpecialUse.Flagged => await _messageStore.GetFlaggedPageAsync(folder.AccountId, skip: 0, take, CancellationToken.None),
             MailFolderSpecialUse.Today => await _messageStore.GetTodayPageAsync(folder.AccountId, skip: 0, take, CancellationToken.None),
+            MailFolderSpecialUse.AllInboxes => await _messageStore.GetInboxesPageAsync(skip: 0, take, CancellationToken.None),
             _ => await _messageStore.GetPageAsync(folder.Id, skip: 0, take, CancellationToken.None),
         };
         var hasMore = messages.Count > limit;
         messages = messages.Take(limit).ToList();
 
-        Guid? sentFolderId = null;
+        List<Guid> sentFolderIds = [];
         Conversations? conversations = null;
         if (IsConversationView)
         {
-            IReadOnlyList<MailMessage> sent = [];
-            if (folder.SpecialUse is MailFolderSpecialUse.Inbox or MailFolderSpecialUse.Archive or MailFolderSpecialUse.None)
+            var isUnified = folder.SpecialUse == MailFolderSpecialUse.AllInboxes;
+            List<MailMessage> sent = [];
+            if (isUnified || folder.SpecialUse is MailFolderSpecialUse.Inbox or MailFolderSpecialUse.Archive or MailFolderSpecialUse.None)
             {
-                sentFolderId = (await _folderStore.GetByAccountAsync(folder.AccountId, CancellationToken.None))
-                    .FirstOrDefault(f => f.SpecialUse == MailFolderSpecialUse.Sent)?.Id;
-                if (sentFolderId is { } id)
-                    sent = await _messageStore.GetPageAsync(id, skip: 0, limit, CancellationToken.None);
+                var folders = isUnified
+                    ? await _folderStore.GetAllAsync(CancellationToken.None)
+                    : await _folderStore.GetByAccountAsync(folder.AccountId, CancellationToken.None);
+                sentFolderIds = folders.Where(f => f.SpecialUse == MailFolderSpecialUse.Sent)
+                    .DistinctBy(f => f.AccountId).Select(f => f.Id).ToList();
+                foreach (var id in sentFolderIds)
+                    sent.AddRange(await _messageStore.GetPageAsync(id, skip: 0, limit, CancellationToken.None));
+                sent = sent.OrderByDescending(m => m.Date).ToList();
             }
             conversations = new Conversations(messages, sent, _expanded);
         }
 
         if (ReferenceEquals(_currentFolder, folder))
-            (_hasMoreLocally, _loaded, _conversations, _sentFolderId) = (hasMore, messages, conversations, sentFolderId);
+            (_hasMoreLocally, _loaded, _conversations, _sentFolderIds) = (hasMore, messages, conversations, sentFolderIds);
         return conversations?.Rows ?? messages;
     }
 
     private static bool IsVirtualFolder(MailFolder folder) =>
-        folder.SpecialUse is MailFolderSpecialUse.Flagged or MailFolderSpecialUse.Today;
+        folder.SpecialUse is MailFolderSpecialUse.Flagged or MailFolderSpecialUse.Today or MailFolderSpecialUse.AllInboxes;
+
+    // Whether there is something on the server that opening the folder should catch up with.
+    private static bool HasSource(MailFolder folder) =>
+        !IsVirtualFolder(folder) || folder.SpecialUse == MailFolderSpecialUse.AllInboxes;
 
     // Available move targets for the right-click "移動" submenu: every real folder of the account,
     // except the one the messages are all in already. None for messages of several accounts.
@@ -498,6 +515,8 @@ public sealed partial class MessageListViewModel : ViewModelBase
 
     // Raised with the ids of messages that have left their folder, from here (not the reading pane).
     public event EventHandler<IReadOnlyCollection<Guid>>? MessagesMoved;
+
+    public event EventHandler? MovesUndone;
 
     private static readonly TimeSpan UndoTime = TimeSpan.FromSeconds(10);
 
@@ -604,6 +623,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
             }
         }
         ErrorMessage = firstError;
+        MovesUndone?.Invoke(this, EventArgs.Empty);
         await RefreshCurrentAsync();
     }
 
@@ -679,7 +699,7 @@ public sealed partial class MessageListViewModel : ViewModelBase
         _uiDispatcher.Post(() =>
         {
             // The virtual folders draw on every real one.
-            if (_currentFolder is { } folder && (e.FolderId == folder.Id || e.FolderId == _sentFolderId || IsVirtualFolder(folder)))
+            if (_currentFolder is { } folder && (e.FolderId == folder.Id || _sentFolderIds.Contains(e.FolderId) || IsVirtualFolder(folder)))
                 _ = RefreshCurrentAsync();
         });
     }

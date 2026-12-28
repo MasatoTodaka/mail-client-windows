@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using H.NotifyIcon;
 using MailClient.Core;
 using MailClient.Core.Abstractions;
+using MailClient.ViewModels.Common;
 using MailClient.ViewModels.Compose;
 using MailClient.ViewModels.Search;
 using MailClient.Core.Text;
@@ -90,6 +91,10 @@ public partial class App : Application
                 is Windows.Networking.Connectivity.NetworkCostType.Fixed or Windows.Networking.Connectivity.NetworkCostType.Variable;
 
         SetUpTrayIcon();
+
+        var version = Windows.ApplicationModel.Package.Current.Id.Version;
+        _ = Services.GetRequiredService<UpdateViewModel>().WatchAsync(
+            new Version(version.Major, version.Minor, version.Build, version.Revision), CancellationToken.None);
 
         // Notifications are best-effort: a failure to register must never take the app down,
         // so this whole block sits after window creation and inside its own try.

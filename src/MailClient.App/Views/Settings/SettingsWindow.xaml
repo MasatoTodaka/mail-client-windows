@@ -113,6 +113,10 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
+            <TextBlock Text="更新" Style="{ThemeResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
+            <ToggleSwitch Header="新しいバージョンがあるときに知らせる" IsOn="{x:Bind ViewModel.UpdateCheckEnabled, Mode=TwoWay}" />
+            <TextBlock Text="1日に1回、配布元の GitHub に最新のバージョンを確認します。" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" FontSize="12" />
+
             <TextBlock Text="仕分けルール" Style="{ThemeResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
             <TextBlock Text="送信者や件名の条件でメールを自動的にフォルダへ振り分けます。" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
             <Button Content="仕分けルールを管理..." Click="OnManageRulesClick" HorizontalAlignment="Left" />

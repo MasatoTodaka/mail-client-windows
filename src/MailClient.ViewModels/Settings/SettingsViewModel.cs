@@ -22,6 +22,7 @@ public sealed partial class SettingsViewModel(
     private bool _isLoadingOtpAutoCopyEnabled;
     private bool _isLoadingShowSenderLogosEnabled;
     private bool _isLoadingDownloadBodiesEnabled;
+    private bool _isLoadingUpdateCheckEnabled;
 
     public ObservableCollection<Account> Accounts { get; } = [];
     public ObservableCollection<string> ImageSenders { get; } = []; // whose images are always loaded
@@ -41,6 +42,9 @@ public sealed partial class SettingsViewModel(
 
     [ObservableProperty]
     private bool _downloadBodiesEnabled = true;
+
+    [ObservableProperty]
+    private bool _updateCheckEnabled = true;
 
     // Raised after an account is deleted, so the sidebar can drop it without a full window reopen.
     public event EventHandler<Guid>? AccountDeleted;
@@ -88,6 +92,10 @@ public sealed partial class SettingsViewModel(
         DownloadBodiesEnabled = await settingsStore.GetDownloadBodiesEnabledAsync(CancellationToken.None);
         _isLoadingDownloadBodiesEnabled = false;
 
+        _isLoadingUpdateCheckEnabled = true;
+        UpdateCheckEnabled = await settingsStore.GetUpdateCheckEnabledAsync(CancellationToken.None);
+        _isLoadingUpdateCheckEnabled = false;
+
         ImageSenders.Clear();
         foreach (var address in await settingsStore.GetImageSendersAsync(CancellationToken.None))
             ImageSenders.Add(address);
@@ -117,6 +125,12 @@ public sealed partial class SettingsViewModel(
                 ErrorMessage = $"署名を保存できませんでした: {ex.Message}";
             }
         }
+    }
+
+    partial void OnUpdateCheckEnabledChanged(bool value)
+    {
+        if (!_isLoadingUpdateCheckEnabled)
+            _ = settingsStore.SetUpdateCheckEnabledAsync(value, CancellationToken.None);
     }
 
     [RelayCommand]

@@ -34,12 +34,20 @@ public sealed partial class MessageListView : UserControl
     }
 
     private IReadOnlyList<MailMessage> SelectedMessages =>
-        SearchViewModel.IsSearchActive ? [] : MessagesList.SelectedItems.OfType<MailMessage>().ToList();
+        SearchViewModel.IsSearchActive
+            ? ResultsList.SelectedItems.OfType<SearchResult>().Select(r => r.Message).ToList()
+            : MessagesList.SelectedItems.OfType<MailMessage>().ToList();
+
+    // Together with what is folded up behind them. A search result stands only for itself.
+    private IReadOnlyList<MailMessage> WithConversations(IReadOnlyList<MailMessage> messages) =>
+        SearchViewModel.IsSearchActive ? messages : ViewModel.WithConversations(messages);
+
+    private async void OnFilterOpening(object sender, object e) => await SearchViewModel.LoadPlacesAsync();
 
     // What a shortcut is about: the selection if there are several, otherwise the open message,
     // which needn't be selected (or even listed) here.
     public IReadOnlyList<MailMessage> TargetsFor(MailMessage? openMessage) =>
-        SelectedMessages is { Count: > 1 } several ? ViewModel.WithConversations(several) : openMessage is null ? [] : [openMessage];
+        SelectedMessages is { Count: > 1 } several ? WithConversations(several) : openMessage is null ? [] : [openMessage];
 
     public void FocusSearch() => SearchBox.Focus(FocusState.Keyboard);
 
@@ -82,7 +90,11 @@ public sealed partial class MessageListView : UserControl
     // folder-list click uses.
     private void OnSearchResultSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (e.AddedItems.FirstOrDefault() is SearchResult result)
+        if (ResultsList.SelectedItems.Count != 1 || ResultsList.SelectedItems[0] is not SearchResult result)
+            return;
+
+        var isUsersChoice = e.AddedItems.Count > 0 || e.RemovedItems.OfType<SearchResult>().All(SearchViewModel.Results.Contains);
+        if (isUsersChoice)
             ViewModel.SelectMessageCommand.Execute(result.Message);
     }
 
@@ -104,17 +116,21 @@ public sealed partial class MessageListView : UserControl
     // (Shift+F10 / the Menu key) and screen readers, not just pointer right-click.
     private void OnMessageContextRequested(UIElement sender, ContextRequestedEventArgs e)
     {
-        if (sender is not FrameworkElement { DataContext: MailMessage message } element)
+        if (sender is not FrameworkElement element
+            || (element.DataContext as MailMessage ?? (element.DataContext as SearchResult)?.Message) is not { } message)
             return;
 
         IReadOnlyList<MailMessage> messages = SelectedMessages;
         if (messages.Count < 2 || !messages.Contains(message))
         {
-            MessagesList.SelectedItem = message;
+            if (element.DataContext is SearchResult)
+                ResultsList.SelectedItem = element.DataContext;
+            else
+                MessagesList.SelectedItem = message;
             messages = [message];
         }
 
-        messages = ViewModel.WithConversations(messages);
+        messages = WithConversations(messages);
         var menu = new MenuFlyout();
         var count = messages.Count > 1 ? $" ({messages.Count}件)" : string.Empty;
 

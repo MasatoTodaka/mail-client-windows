@@ -18,6 +18,7 @@ internal sealed class FakeMessageStore : IMessageStore
     public Task<(int Total, int Unread)> GetFolderCountsAsync(Guid folderId, CancellationToken ct) => throw new NotImplementedException();
     public Task<IReadOnlyList<MailMessage>> GetFlaggedPageAsync(Guid accountId, int skip, int take, CancellationToken ct) => throw new NotImplementedException();
     public Task<int> GetFlaggedCountAsync(Guid accountId, CancellationToken ct) => throw new NotImplementedException();
+    public Task<IReadOnlyList<MailMessage>> GetInboxesPageAsync(int skip, int take, CancellationToken ct) => throw new NotImplementedException();
     public Task<IReadOnlyList<MailMessage>> GetTodayPageAsync(Guid accountId, int skip, int take, CancellationToken ct) => throw new NotImplementedException();
     public Task<int> GetTodayCountAsync(Guid accountId, CancellationToken ct) => throw new NotImplementedException();
     public Task<IReadOnlyList<MailMessage>> GetByAccountAsync(Guid accountId, CancellationToken ct) => throw new NotImplementedException();
@@ -42,6 +43,7 @@ internal sealed class FakeMessageStore : IMessageStore
 
 internal sealed class FakeFolderStore : IFolderStore
 {
+    public Task<IReadOnlyList<MailFolder>> GetAllAsync(CancellationToken ct) => throw new NotImplementedException();
     public Task<IReadOnlyList<MailFolder>> GetByAccountAsync(Guid accountId, CancellationToken ct) => throw new NotImplementedException();
     public Task<MailFolder?> GetByIdAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
     public Task SaveAsync(MailFolder folder, CancellationToken ct) => throw new NotImplementedException();

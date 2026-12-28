@@ -7,6 +7,20 @@ namespace MailClient.Data.Repositories;
 
 public sealed class FolderRepository(MailDbContext db) : IFolderStore
 {
+    public async Task<IReadOnlyList<MailFolder>> GetAllAsync(CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM folders ORDER BY account_id, sort_order, display_name;";
+
+        var folders = new List<MailFolder>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            folders.Add(Map(reader));
+        return folders;
+    }
+
     public async Task<IReadOnlyList<MailFolder>> GetByAccountAsync(Guid accountId, CancellationToken ct)
     {
         await using var connection = db.CreateConnection();

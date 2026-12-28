@@ -46,6 +46,14 @@ public sealed class SettingsRepository(MailDbContext db) : ISettingsStore
     public Task SetConversationViewAsync(bool enabled, CancellationToken ct) =>
         SetAsync("conversation_view", enabled ? "1" : "0", ct);
 
+    public async Task<bool> GetUpdateCheckEnabledAsync(CancellationToken ct) => await GetAsync("update_check_enabled", ct) != "0";
+
+    public Task SetUpdateCheckEnabledAsync(bool enabled, CancellationToken ct) => SetAsync("update_check_enabled", enabled ? "1" : "0", ct);
+
+    public Task<string?> GetSkippedVersionAsync(CancellationToken ct) => GetAsync("skipped_version", ct);
+
+    public Task SetSkippedVersionAsync(string version, CancellationToken ct) => SetAsync("skipped_version", version, ct);
+
     private const string ImageSenderPrefix = "images_from:";
 
     public async Task<IReadOnlyList<string>> GetImageSendersAsync(CancellationToken ct)

@@ -21,6 +21,30 @@
             <Setter Property="Margin" Value="0,1" />
             <Setter Property="Padding" Value="12,0" />
         </Style>
+
+        <DataTemplate x:Key="FolderTemplate" x:DataType="model:MailFolder">
+            <Grid ColumnSpacing="12" AutomationProperties.Name="{x:Bind DisplayName}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon
+                    Grid.Column="0"
+                    Glyph="{x:Bind SpecialUse, Converter={StaticResource SpecialUseToGlyphConverter}}"
+                    FontSize="16"
+                    VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{x:Bind DisplayName}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <TextBlock
+                    Grid.Column="2"
+                    Text="{x:Bind UnreadCount, Mode=OneWay}"
+                    FontSize="12"
+                    FontWeight="SemiBold"
+                    Foreground="{ThemeResource TextSecondaryBrush}"
+                    VerticalAlignment="Center"
+                    Visibility="{x:Bind UnreadCount, Mode=OneWay, Converter={StaticResource IntToVisibilityConverter}}" />
+            </Grid>
+        </DataTemplate>
     </UserControl.Resources>
 
     <Grid>
@@ -44,6 +68,23 @@
                     <TextBlock Text="新規メール" />
                 </StackPanel>
             </Button>
+            <Grid ColumnSpacing="4" Visibility="{x:Bind AnyVisibility(Update.Available), Mode=OneWay}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button Click="OnUpdateClick" HorizontalAlignment="Stretch" CornerRadius="12" ToolTipService.ToolTip="ダウンロードページを開く">
+                    <TextBlock Text="{x:Bind Update.Text, Mode=OneWay}" TextWrapping="Wrap" />
+                </Button>
+                <Button
+                    Grid.Column="1"
+                    Style="{StaticResource GhostIconButtonStyle}"
+                    Command="{x:Bind Update.SkipCommand}"
+                    ToolTipService.ToolTip="このバージョンは知らせない"
+                    AutomationProperties.Name="このバージョンは知らせない">
+                    <FontIcon Glyph="&#xE711;" FontSize="12" />
+                </Button>
+            </Grid>
             <!-- Stays until dealt with: a message that never went out must not go unnoticed. -->
             <Button
                 Click="OnOutgoingClick"
@@ -72,6 +113,15 @@
             Grid.Row="1"
             VerticalScrollBarVisibility="Auto"
             Visibility="{x:Bind AccountListVisibility(ViewModel.Accounts.Count), Mode=OneWay}">
+            <StackPanel>
+            <ListView
+                Margin="0,0,0,16"
+                ItemsSource="{x:Bind ViewModel.UnifiedFolders}"
+                ItemTemplate="{StaticResource FolderTemplate}"
+                ItemContainerStyle="{StaticResource FolderItemStyle}"
+                SelectionMode="Single"
+                SelectionChanged="OnFolderSelectionChanged"
+                Visibility="{x:Bind ViewModel.UnifiedFolders.Count, Mode=OneWay, Converter={StaticResource IntToVisibilityConverter}}" />
             <ItemsControl ItemsSource="{x:Bind ViewModel.Accounts}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="shell:AccountNode">
@@ -127,43 +177,19 @@
 
                             <ListView
                                 ItemsSource="{x:Bind Folders}"
+                                ItemTemplate="{StaticResource FolderTemplate}"
                                 ItemContainerStyle="{StaticResource FolderItemStyle}"
                                 SelectionMode="Single"
                                 SelectionChanged="OnFolderSelectionChanged"
                                 CanReorderItems="True"
                                 AllowDrop="True"
                                 CanDragItems="True"
-                                DragItemsCompleted="OnFolderDragItemsCompleted">
-                                <ListView.ItemTemplate>
-                                    <DataTemplate x:DataType="model:MailFolder">
-                                        <Grid ColumnSpacing="12" AutomationProperties.Name="{x:Bind DisplayName}">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <FontIcon
-                                                Grid.Column="0"
-                                                Glyph="{x:Bind SpecialUse, Converter={StaticResource SpecialUseToGlyphConverter}}"
-                                                FontSize="16"
-                                                VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="1" Text="{x:Bind DisplayName}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock
-                                                Grid.Column="2"
-                                                Text="{x:Bind UnreadCount, Mode=OneWay}"
-                                                FontSize="12"
-                                                FontWeight="SemiBold"
-                                                Foreground="{ThemeResource TextSecondaryBrush}"
-                                                VerticalAlignment="Center"
-                                                Visibility="{x:Bind UnreadCount, Mode=OneWay, Converter={StaticResource IntToVisibilityConverter}}" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
+                                DragItemsCompleted="OnFolderDragItemsCompleted" />
                         </StackPanel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
+            </StackPanel>
         </ScrollViewer>
 
         <StackPanel Grid.Row="2" Margin="4,12,0,4" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Left">
