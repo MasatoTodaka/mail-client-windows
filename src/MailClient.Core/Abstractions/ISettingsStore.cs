@@ -27,6 +27,10 @@ public interface ISettingsStore
     Task<bool> GetConversationViewAsync(CancellationToken ct);
     Task SetConversationViewAsync(bool enabled, CancellationToken ct);
 
+    // Senders whose remote images are loaded without asking.
+    Task<IReadOnlyList<string>> GetImageSendersAsync(CancellationToken ct);
+    Task SetImageSenderAsync(string address, bool isAllowed, CancellationToken ct);
+
     // Light/dark/follow-system choice; defaults to following the system.
     Task<ThemeMode> GetThemeModeAsync(CancellationToken ct);
     Task SetThemeModeAsync(ThemeMode mode, CancellationToken ct);

@@ -46,6 +46,39 @@ public sealed class SettingsRepository(MailDbContext db) : ISettingsStore
     public Task SetConversationViewAsync(bool enabled, CancellationToken ct) =>
         SetAsync("conversation_view", enabled ? "1" : "0", ct);
 
+    private const string ImageSenderPrefix = "images_from:";
+
+    public async Task<IReadOnlyList<string>> GetImageSendersAsync(CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT substr(key, length($prefix) + 1) FROM app_settings WHERE substr(key, 1, length($prefix)) = $prefix ORDER BY key;";
+        command.Parameters.AddWithValue("$prefix", ImageSenderPrefix);
+        var addresses = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            addresses.Add(reader.GetString(0));
+        return addresses;
+    }
+
+    public async Task SetImageSenderAsync(string address, bool isAllowed, CancellationToken ct)
+    {
+        var key = ImageSenderPrefix + address.Trim().ToLowerInvariant();
+        if (isAllowed)
+        {
+            await SetAsync(key, "1", ct);
+            return;
+        }
+
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM app_settings WHERE key = $key;";
+        command.Parameters.AddWithValue("$key", key);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     public async Task<bool> GetReceivedDateBackfillCompleteAsync(Guid accountId, CancellationToken ct) =>
         await GetAsync(ReceivedDateBackfillCompleteKey(accountId), ct) == "1";
 

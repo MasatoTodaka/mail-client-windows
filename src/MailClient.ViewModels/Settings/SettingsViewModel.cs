@@ -24,6 +24,7 @@ public sealed partial class SettingsViewModel(
     private bool _isLoadingDownloadBodiesEnabled;
 
     public ObservableCollection<Account> Accounts { get; } = [];
+    public ObservableCollection<string> ImageSenders { get; } = []; // whose images are always loaded
 
     // Position in the theme picker: 0 = follow system, 1 = light, 2 = dark (the ThemeMode order).
     [ObservableProperty]
@@ -86,6 +87,10 @@ public sealed partial class SettingsViewModel(
         _isLoadingDownloadBodiesEnabled = true;
         DownloadBodiesEnabled = await settingsStore.GetDownloadBodiesEnabledAsync(CancellationToken.None);
         _isLoadingDownloadBodiesEnabled = false;
+
+        ImageSenders.Clear();
+        foreach (var address in await settingsStore.GetImageSendersAsync(CancellationToken.None))
+            ImageSenders.Add(address);
     }
 
     private Task _savingSignature = Task.CompletedTask;
@@ -112,6 +117,13 @@ public sealed partial class SettingsViewModel(
                 ErrorMessage = $"署名を保存できませんでした: {ex.Message}";
             }
         }
+    }
+
+    [RelayCommand]
+    private async Task RemoveImageSenderAsync(string address)
+    {
+        await settingsStore.SetImageSenderAsync(address, false, CancellationToken.None);
+        ImageSenders.Remove(address);
     }
 
     [RelayCommand]

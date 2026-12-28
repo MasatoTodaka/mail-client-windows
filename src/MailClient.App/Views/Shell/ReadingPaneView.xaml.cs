@@ -108,9 +108,130 @@ public sealed partial class ReadingPaneView : UserControl
     private void Configure(CoreWebView2 webView)
     {
         webView.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Light;
+
+        // For the page's own scripts, none of which should be left. Ours still run.
+        webView.Settings.IsScriptEnabled = false;
+
+        // The only page ever shown in here is the message itself.
+        webView.NavigationStarting += (_, args) =>
+        {
+            if (!args.IsUserInitiated && (args.Uri.StartsWith("data:text/html", StringComparison.OrdinalIgnoreCase)
+                || args.Uri.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase)))
+                return;
+
+            args.Cancel = true;
+            OpenLink(args.Uri);
+        };
+        webView.NewWindowRequested += (_, args) =>
+        {
+            args.Handled = true;
+            OpenLink(args.Uri);
+        };
         webView.AddWebResourceRequestedFilter(
             ReadingPaneViewModel.InlineImageBaseUrl + "*", CoreWebView2WebResourceContext.Image);
         webView.WebResourceRequested += OnInlineImageRequested;
+    }
+
+    private Visibility AnyVisibility(object? value) => value is null ? Visibility.Collapsed : Visibility.Visible;
+
+    private async void OnUnsubscribeClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.UnsubscribeLink is not { } link)
+            return;
+        if (!link.IsOneClick)
+        {
+            // A message to be sent, or a page to be filled in, by the user.
+            OpenLink(link.Address);
+            return;
+        }
+
+        UnsubscribeButton.IsEnabled = false;
+        try
+        {
+            var answer = await new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "配信を停止しますか？",
+                Content = new TextBlock
+                {
+                    Text = $"配信元（{new Uri(link.Address).Host}）に配信停止を申し込みます。\n\n"
+                        + "心当たりのない差出人の場合は、このアドレスが使われていることを相手に知らせてしまうため、代わりに「迷惑メール」へ移すことをおすすめします。",
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                PrimaryButtonText = "配信を停止",
+                CloseButtonText = "キャンセル",
+                DefaultButton = ContentDialogButton.Close,
+            }.ShowAsync();
+            if (answer != ContentDialogResult.Primary || !await ViewModel.UnsubscribeAsync(link))
+                return;
+
+            await new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "配信停止を申し込みました",
+                Content = "反映されるまで数日かかることがあります。",
+                CloseButtonText = "閉じる",
+            }.ShowAsync();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = $"配信停止を申し込めませんでした: {ex.Message}";
+        }
+        finally
+        {
+            UnsubscribeButton.IsEnabled = true;
+        }
+    }
+
+    private bool _isAskingAboutLink;
+
+    private async void OpenLink(string address)
+    {
+        try
+        {
+            if (MailtoLink.Parse(address) is { } mailto)
+            {
+                await ComposeWindow.OpenNewAsync(ViewModel.SelectedMessage?.AccountId, mailto);
+                return;
+            }
+
+            if (!Uri.TryCreate(address, UriKind.Absolute, out var link) || (link.Scheme != Uri.UriSchemeHttp && link.Scheme != Uri.UriSchemeHttps))
+            {
+                ViewModel.ErrorMessage = "この種類のリンクは、安全のため開きません。";
+                return;
+            }
+
+            if (ViewModel.FindLinkProblem(link) is { } problem)
+            {
+                if (_isAskingAboutLink)
+                    return;
+
+                _isAskingAboutLink = true;
+                try
+                {
+                    var answer = await new ContentDialog
+                    {
+                        XamlRoot = XamlRoot,
+                        Title = "このリンクを開きますか？",
+                        Content = new TextBlock { Text = $"{problem}\n\n{address}", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+                        PrimaryButtonText = "開く",
+                        CloseButtonText = "開かない",
+                        DefaultButton = ContentDialogButton.Close,
+                    }.ShowAsync();
+                    if (answer != ContentDialogResult.Primary)
+                        return;
+                }
+                finally
+                {
+                    _isAskingAboutLink = false;
+                }
+            }
+            await Windows.System.Launcher.LaunchUriAsync(link);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = $"リンクを開けませんでした: {ex.Message}";
+        }
     }
 
     private Window? _printWindow;

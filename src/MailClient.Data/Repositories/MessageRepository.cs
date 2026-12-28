@@ -234,12 +234,12 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         command.CommandText = """
             INSERT INTO messages (
                 id, account_id, folder_id, uid, message_id, in_reply_to, references_header,
-                subject, from_display, from_address, to_recipients, cc_recipients, reply_to, date, snippet,
+                subject, from_display, from_address, to_recipients, cc_recipients, reply_to, unsubscribe, date, snippet,
                 is_read, is_flagged, is_answered, is_draft, has_attachments, size,
                 is_body_downloaded, body_text_path, body_html_path)
             VALUES (
                 $id, $accountId, $folderId, $uid, $messageId, $inReplyTo, $references,
-                $subject, $fromDisplay, $fromAddress, $toRecipients, $ccRecipients, $replyTo, $date, $snippet,
+                $subject, $fromDisplay, $fromAddress, $toRecipients, $ccRecipients, $replyTo, $unsubscribe, $date, $snippet,
                 $isRead, $isFlagged, $isAnswered, $isDraft, $hasAttachments, $size,
                 $isBodyDownloaded, $bodyTextPath, $bodyHtmlPath)
             ON CONFLICT(id) DO UPDATE SET
@@ -253,6 +253,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
                 to_recipients = excluded.to_recipients,
                 cc_recipients = excluded.cc_recipients,
                 reply_to = COALESCE(excluded.reply_to, reply_to),
+                unsubscribe = COALESCE(excluded.unsubscribe, unsubscribe),
                 date = excluded.date,
                 -- The instance may have been loaded before the body was.
                 snippet = CASE WHEN excluded.snippet = '' THEN snippet ELSE excluded.snippet END,
@@ -279,6 +280,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         command.Parameters.AddWithValue("$toRecipients", message.ToRecipients);
         command.Parameters.AddWithValue("$ccRecipients", (object?)message.CcRecipients ?? DBNull.Value);
         command.Parameters.AddWithValue("$replyTo", (object?)message.ReplyTo ?? DBNull.Value);
+        command.Parameters.AddWithValue("$unsubscribe", (object?)message.Unsubscribe ?? DBNull.Value);
         command.Parameters.AddWithValue("$date", message.Date.ToString("o"));
         command.Parameters.AddWithValue("$snippet", message.Snippet);
         command.Parameters.AddWithValue("$isRead", message.IsRead);
@@ -577,6 +579,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
             ToRecipients = reader.GetString(reader.GetOrdinal("to_recipients")),
             CcRecipients = GetNullableString("cc_recipients"),
             ReplyTo = GetNullableString("reply_to"),
+            Unsubscribe = GetNullableString("unsubscribe"),
             Date = DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("date")), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
             Snippet = reader.GetString(reader.GetOrdinal("snippet")),
             IsRead = GetBool("is_read"),
