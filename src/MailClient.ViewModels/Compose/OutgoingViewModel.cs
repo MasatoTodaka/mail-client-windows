@@ -164,6 +164,7 @@ public sealed partial class OutgoingViewModel : ViewModelBase
                 Bcc = string.Join("; ", message.Bcc.Mailboxes.Select(m => m.Address)),
                 Subject = message.Subject ?? string.Empty,
                 Body = (message.TextBody ?? string.Empty).ReplaceLineEndings("\n").TrimEnd('\n'),
+                HtmlBody = RichText.FromMessage(message),
                 Attachments = await ExtractAttachmentsAsync(message, _appDataPaths.DraftsDirectory(id)),
                 Reply = new ReplyContext(
                     JsonSerializer.Deserialize<OutboxSendPayload>(item.Action.PayloadJson!)!.AnswersMessageId,

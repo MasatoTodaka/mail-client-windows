@@ -161,7 +161,9 @@
             TextWrapping="Wrap"
             VerticalContentAlignment="Top"
             ScrollViewer.VerticalScrollBarVisibility="Auto"
-            Margin="0,0,0,8" />
+            Margin="0,0,0,8"
+            Visibility="{x:Bind HiddenWhen(ViewModel.IsFormatted), Mode=OneWay}" />
+        <Grid x:Name="EditorHost" Grid.Row="7" Margin="0,0,0,8" />
 
         <StackPanel Grid.Row="8" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Left">
             <Button Click="OnAttachClick" AutomationProperties.Name="ファイルを添付">
@@ -170,6 +172,7 @@
                     <TextBlock Text="ファイルを添付" />
                 </StackPanel>
             </Button>
+            <Button Content="{x:Bind FormattingText(ViewModel.IsFormatted), Mode=OneWay}" Click="OnFormattingClick" ToolTipService.ToolTip="太字・リンク・画像などを使って書く" />
             <TextBlock
                 Text="{x:Bind TotalText(ViewModel.TotalAttachmentBytes), Mode=OneWay}"
                 FontSize="12"
