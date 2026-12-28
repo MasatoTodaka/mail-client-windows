@@ -23,7 +23,7 @@
         </Style>
 
         <DataTemplate x:Key="FolderTemplate" x:DataType="model:MailFolder">
-            <Grid ColumnSpacing="12" AutomationProperties.Name="{x:Bind DisplayName}">
+            <Grid ColumnSpacing="12" Background="Transparent" AutomationProperties.Name="{x:Bind DisplayName}" ContextRequested="OnFolderContextRequested">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -131,6 +131,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock
                                     Grid.Column="0"
@@ -155,6 +156,17 @@
                                         HorizontalAlignment="Center" />
                                 </Border>
                                 <ProgressRing Grid.Column="2" HorizontalAlignment="Left" IsActive="{x:Bind IsConnecting, Mode=OneWay}" Width="14" Height="14" />
+                                <Button
+                                    Grid.Column="3"
+                                    Tag="{x:Bind}"
+                                    Click="OnNewFolderClick"
+                                    Style="{StaticResource GhostIconButtonStyle}"
+                                    Width="28"
+                                    Height="28"
+                                    ToolTipService.ToolTip="新しいフォルダ"
+                                    AutomationProperties.Name="新しいフォルダ">
+                                    <FontIcon Glyph="&#xE710;" FontSize="12" />
+                                </Button>
                             </Grid>
 
                             <TextBlock

@@ -52,14 +52,20 @@ public sealed class OutboxProcessor(
             _ = RetryLaterAsync(accountId);
     }
 
-    // Further ahead than anything is ever held back means that the clock was changed.
+    // Without a time chosen by the user, further ahead than anything is ever held back means that
+    // the clock was changed.
     private static bool IsHeld(OutboxAction action) =>
-        action.NotBefore - DateTimeOffset.UtcNow is { } remaining && remaining > TimeSpan.Zero && remaining < TimeSpan.FromMinutes(5);
+        action.NotBefore - DateTimeOffset.UtcNow is { } remaining && remaining > TimeSpan.Zero
+        && (action.IsScheduled || remaining < TimeSpan.FromMinutes(5));
 
     private async Task ProcessWhenDueAsync(OutboxAction action)
     {
         while (IsHeld(action))
-            await Task.Delay(TimeSpan.FromMilliseconds(100));
+        {
+            // Not all at once: the PC may sleep meanwhile, which a delay doesn't count.
+            var remaining = action.NotBefore!.Value - DateTimeOffset.UtcNow;
+            await Task.Delay(remaining > TimeSpan.FromMinutes(1) ? TimeSpan.FromSeconds(30) : TimeSpan.FromMilliseconds(100));
+        }
         _held.TryRemove(action.Id, out _);
         try
         {

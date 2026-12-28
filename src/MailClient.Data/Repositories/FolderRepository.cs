@@ -92,6 +92,37 @@ public sealed class FolderRepository(MailDbContext db) : IFolderStore
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task RenameAsync(MailFolder folder, string newFullName, char separator, string newDisplayName, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE folders SET
+                imap_full_name = $new || substr(imap_full_name, length($old) + 1),
+                display_name = CASE WHEN id = $id THEN $displayName ELSE display_name END
+            WHERE account_id = $accountId
+              AND (id = $id OR substr(imap_full_name, 1, length($old) + 1) = $old || $separator);
+            """;
+        command.Parameters.AddWithValue("$new", newFullName);
+        command.Parameters.AddWithValue("$old", folder.ImapFullName!);
+        command.Parameters.AddWithValue("$separator", separator.ToString());
+        command.Parameters.AddWithValue("$displayName", newDisplayName);
+        command.Parameters.AddWithValue("$id", folder.Id.ToString());
+        command.Parameters.AddWithValue("$accountId", folder.AccountId.ToString());
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task DeleteAsync(Guid folderId, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM folders WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", folderId.ToString());
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     public async Task ReorderAsync(IReadOnlyList<Guid> orderedFolderIds, CancellationToken ct)
     {
         await using var connection = db.CreateConnection();

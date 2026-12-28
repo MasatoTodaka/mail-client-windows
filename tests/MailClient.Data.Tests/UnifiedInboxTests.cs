@@ -73,10 +73,9 @@ public sealed class UnifiedInboxTests : IDisposable
         {
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE messages SET date = '2026-03-04T01:30:15.0000000+09:00'; DROP INDEX idx_messages_date; PRAGMA user_version = 15;";
+            command.CommandText = "UPDATE messages SET date = '2026-03-04T01:30:15.0000000+09:00';" + await ScriptAsync("0016_utc_dates.sql");
             await command.ExecuteNonQueryAsync();
         }
-        await _db.MigrateAsync();
 
         Assert.Equal(DateTimeOffset.Parse("2026-03-03T16:30:15Z"), (await _messages.GetByIdAsync(id, default))!.Date);
         await using var check = _db.CreateConnection();
@@ -84,6 +83,29 @@ public sealed class UnifiedInboxTests : IDisposable
         await using var select = check.CreateCommand();
         select.CommandText = "SELECT date FROM messages;";
         Assert.Equal("2026-03-03T16:30:15.0000000+00:00", await select.ExecuteScalarAsync());
+    }
+
+    [Fact]
+    public async Task ExistingRules_SurviveTheUpdate()
+    {
+        await _db.MigrateAsync();
+        var inbox = await AddAccountAsync();
+        await using (var connection = _db.CreateConnection())
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            var old = await ScriptAsync("0006_mail_rules.sql");
+            command.CommandText = $"""
+                DROP TABLE mail_rules; ALTER TABLE outbox_actions DROP COLUMN is_scheduled; {old}
+                INSERT INTO mail_rules VALUES ('{Guid.NewGuid()}', '{inbox.AccountId}', 's', NULL, '{inbox.Id}', 4);
+                PRAGMA user_version = 16;
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+        await _db.MigrateAsync();
+
+        var rule = Assert.Single(await new MailRuleRepository(_db).GetByAccountAsync(inbox.AccountId, default));
+        Assert.Equal(("s", null, inbox.Id, 4, false), (rule.SenderContains, rule.SubjectContains, rule.TargetFolderId, rule.SortOrder, rule.MarkRead));
     }
 
     [Fact]
@@ -110,6 +132,14 @@ public sealed class UnifiedInboxTests : IDisposable
         {
             From = DateTimeOffset.Parse("2026-03-05T09:30:00+09:00"), Before = DateTimeOffset.Parse("2026-03-07T09:30:00+09:00"),
         }));
+    }
+
+    private static async Task<string> ScriptAsync(string name)
+    {
+        var assembly = typeof(MailDbContext).Assembly;
+        using var reader = new StreamReader(
+            assembly.GetManifestResourceStream(assembly.GetManifestResourceNames().Single(n => n.EndsWith(name)))!);
+        return await reader.ReadToEndAsync();
     }
 
     public void Dispose()

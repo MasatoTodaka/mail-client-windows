@@ -20,6 +20,7 @@ public sealed partial class SidebarViewModel : ViewModelBase
     private readonly IMailSyncService _mailSyncService;
     private readonly IOutboxProcessor _outboxProcessor;
     private readonly Func<IImapAccountClient> _imapClientFactory;
+    private readonly IFolderManager _folderManager;
 
     public SidebarViewModel(
         IAccountStore accountStore,
@@ -28,7 +29,8 @@ public sealed partial class SidebarViewModel : ViewModelBase
         IMailSyncService mailSyncService,
         IOutboxProcessor outboxProcessor,
         IUiDispatcher uiDispatcher,
-        Func<IImapAccountClient> imapClientFactory)
+        Func<IImapAccountClient> imapClientFactory,
+        IFolderManager folderManager)
     {
         _accountStore = accountStore;
         _folderStore = folderStore;
@@ -36,6 +38,7 @@ public sealed partial class SidebarViewModel : ViewModelBase
         _mailSyncService = mailSyncService;
         _outboxProcessor = outboxProcessor;
         _imapClientFactory = imapClientFactory;
+        _folderManager = folderManager;
 
         // FolderCountsChanged can fire from the IMAP IDLE watcher's background thread (same
         // hazard as M10's MessageArrived), so this hop onto the UI thread before touching
@@ -237,6 +240,57 @@ public sealed partial class SidebarViewModel : ViewModelBase
             LastSyncedAt = existing.LastSyncedAt,
             SortOrder = existing.SortOrder,
         };
+    }
+
+    public Task CreateFolderAsync(AccountNode node, string name) =>
+        ChangeFoldersAsync(node, "作成", () => _folderManager.CreateAsync(node.Account.Id, name, CancellationToken.None));
+
+    public Task RenameFolderAsync(MailFolder folder, string name) =>
+        ChangeFoldersAsync(NodeOf(folder), "変更", () => _folderManager.RenameAsync(folder, name, CancellationToken.None));
+
+    public async Task DeleteFolderAsync(MailFolder folder)
+    {
+        var node = NodeOf(folder);
+        if (!await ChangeFoldersAsync(node, "削除", () => _folderManager.DeleteAsync(folder, CancellationToken.None)))
+            return;
+
+        // It may have been open.
+        if (node.Folders.FirstOrDefault(f => f.SpecialUse == MailFolderSpecialUse.Inbox) is { } inbox)
+            SelectFolder(inbox);
+        if (node.Folders.FirstOrDefault(f => f.SpecialUse == MailFolderSpecialUse.Trash) is { } trash)
+        {
+            try
+            {
+                await _mailSyncService.SyncFolderAsync(trash.Id, SyncDepth.RecentOnly, CancellationToken.None);
+            }
+            catch
+            {
+                // Done when the trash is opened.
+            }
+        }
+    }
+
+    private AccountNode NodeOf(MailFolder folder) => Accounts.First(a => a.Account.Id == folder.AccountId);
+
+    private async Task<bool> ChangeFoldersAsync(AccountNode node, string what, Func<Task> change)
+    {
+        node.ErrorMessage = null;
+        node.IsConnecting = true;
+        try
+        {
+            await change();
+        }
+        catch (Exception ex)
+        {
+            node.ErrorMessage = $"フォルダを{what}できませんでした: {ex.Message}";
+            return false;
+        }
+        finally
+        {
+            node.IsConnecting = false;
+        }
+        await ConnectAndListFoldersAsync(node);
+        return true;
     }
 
     // Persists the sidebar's current on-screen folder order for this account (e.g. after a drag

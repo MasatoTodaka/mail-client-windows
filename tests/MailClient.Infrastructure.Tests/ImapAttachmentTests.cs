@@ -211,6 +211,40 @@ public sealed class ImapAttachmentTests
         Assert.Equal(["UID EXPUNGE 7"], server.Commands.Where(c => c.Contains("EXPUNGE")));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task DeletingAFolder_NeverDeletesMail(bool hasSubfolder, bool ignoresMoves)
+    {
+        using var server = new ScriptedImapServer("id@x") { HasSubfolder = hasSubfolder, IgnoresMoves = ignoresMoves };
+        using var client = await server.ConnectAsync();
+        var delete = client.DeleteFolderAsync("Archive", "INBOX", default);
+
+        if (hasSubfolder || ignoresMoves)
+            await Assert.ThrowsAsync<InvalidOperationException>(() => delete);
+        else
+            await delete;
+        var commands = server.Commands.Select(c => c.Replace("\"", "")).ToList();
+        Assert.Equal(hasSubfolder || ignoresMoves ? -1 : commands.Count - 1, commands.IndexOf("DELETE Archive"));
+        Assert.Equal(!hasSubfolder, commands.Contains("UID MOVE 7 INBOX"));
+    }
+
+    [Fact]
+    public async Task Folders_AreCreatedAndRenamed()
+    {
+        using var server = new ScriptedImapServer("id@x");
+        using var client = await server.ConnectAsync();
+
+        await client.CreateFolderAsync("New", default);
+        Assert.Equal(("New", '/'), await client.RenameFolderAsync("Archive", "New", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.RenameFolderAsync("Archive", "a/b", default));
+
+        var commands = server.Commands.Select(c => c.Replace("\"", "")).ToList();
+        Assert.Contains("CREATE New", commands);
+        Assert.Contains("RENAME Archive New", commands);
+    }
+
     private static MailMessage Message(string messageId) => new()
     {
         Id = Guid.NewGuid(), AccountId = Guid.NewGuid(), FolderId = Guid.NewGuid(), Uid = 7, MessageId = messageId,
@@ -222,6 +256,8 @@ public sealed class ImapAttachmentTests
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly string _messageId;
         public int Exists { get; init; } = 1;
+        public bool HasSubfolder { get; init; }
+        public bool IgnoresMoves { get; init; }
         public bool WithListHeaders { get; init; }
         public string? LiveUpdate { get; init; } // sent as soon as the client idles
         public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
@@ -270,6 +306,13 @@ public sealed class ImapAttachmentTests
                 }
                 if (command.StartsWith("CAPABILITY"))
                     await writer.WriteLineAsync($"* CAPABILITY IMAP4rev1 MOVE UIDPLUS{(LiveUpdate is null ? "" : " IDLE")}");
+                else if (command.StartsWith("LIST") && command.Contains('%'))
+                {
+                    if (HasSubfolder)
+                        await writer.WriteLineAsync("* LIST () \"/\" Archive/Sub");
+                }
+                else if (command.StartsWith("LIST") && command.EndsWith("New"))
+                    await writer.WriteLineAsync("* LIST () \"/\" New");
                 else if (command.StartsWith("LIST"))
                     await writer.WriteLineAsync(command.Contains("INBOX") ? "* LIST () \"/\" INBOX" : command.Contains("Archive") ? "* LIST () \"/\" Archive" : "* LIST (\\Noselect) \"/\" \"\"");
                 else if (command.StartsWith("EXAMINE") || command.StartsWith("SELECT"))
@@ -286,6 +329,8 @@ public sealed class ImapAttachmentTests
                 else if (command.StartsWith("UID SEARCH") && command.Split(' ')[^1] is "SEEN" or "UNSEEN" or "FLAGGED" or "UNFLAGGED")
                     await writer.WriteLineAsync(
                         command.Split(' ')[^1] is "SEEN" or "UNFLAGGED" && !command.EndsWith(" " + CutOffSearch) ? "* SEARCH 7" : "* SEARCH");
+                else if (command == "UID SEARCH ALL")
+                    await writer.WriteLineAsync("* SEARCH 7");
                 else if (command.StartsWith("UID SEARCH"))
                     await writer.WriteLineAsync(command.Contains("moved@x") ? "* SEARCH 8 9" : "* SEARCH");
                 else if (command.StartsWith("UID FETCH 8")) // 8 only contains the id searched for
@@ -298,6 +343,9 @@ public sealed class ImapAttachmentTests
                 else if (command.StartsWith("UID FETCH 7") && command.Contains("ENVELOPE"))
                     await writer.WriteLineAsync(
                         $"* 1 FETCH (UID 7 RFC822.SIZE 1 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\"))");
+                else if (command.StartsWith("UID MOVE 7") && IgnoresMoves)
+                {
+                }
                 else if (command.StartsWith("UID MOVE 7"))
                     await writer.WriteLineAsync("* OK [COPYUID 1 7 42] moved\r\n* 1 EXPUNGE");
                 else if (command.Contains("BODY.PEEK[]"))

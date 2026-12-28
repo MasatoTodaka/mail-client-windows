@@ -26,6 +26,12 @@ public sealed partial class RulesWindow : Window
             ViewModel.DeleteRuleCommand.Execute(item);
     }
 
+    private bool? IsChecked(bool value) => value;
+
+    private void SetMarkRead(bool? value) => ViewModel.MarkRead = value == true;
+
+    private void SetMarkFlagged(bool? value) => ViewModel.MarkFlagged = value == true;
+
     private Visibility EmptyRulesVisibility(int ruleCount) =>
         ruleCount == 0 ? Visibility.Visible : Visibility.Collapsed;
 

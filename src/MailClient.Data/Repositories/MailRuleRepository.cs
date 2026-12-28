@@ -27,19 +27,31 @@ public sealed class MailRuleRepository(MailDbContext db) : IMailRuleStore
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO mail_rules (id, account_id, sender_contains, subject_contains, target_folder_id, sort_order)
-            VALUES ($id, $accountId, $senderContains, $subjectContains, $targetFolderId, $sortOrder)
+            INSERT INTO mail_rules (
+                id, account_id, sender_contains, recipient_contains, subject_contains, body_contains,
+                target_folder_id, mark_read, mark_flagged, sort_order)
+            VALUES (
+                $id, $accountId, $senderContains, $recipientContains, $subjectContains, $bodyContains,
+                $targetFolderId, $markRead, $markFlagged, $sortOrder)
             ON CONFLICT(id) DO UPDATE SET
                 sender_contains = excluded.sender_contains,
+                recipient_contains = excluded.recipient_contains,
                 subject_contains = excluded.subject_contains,
+                body_contains = excluded.body_contains,
                 target_folder_id = excluded.target_folder_id,
+                mark_read = excluded.mark_read,
+                mark_flagged = excluded.mark_flagged,
                 sort_order = excluded.sort_order;
             """;
         command.Parameters.AddWithValue("$id", rule.Id.ToString());
         command.Parameters.AddWithValue("$accountId", rule.AccountId.ToString());
         command.Parameters.AddWithValue("$senderContains", (object?)rule.SenderContains ?? DBNull.Value);
         command.Parameters.AddWithValue("$subjectContains", (object?)rule.SubjectContains ?? DBNull.Value);
-        command.Parameters.AddWithValue("$targetFolderId", rule.TargetFolderId.ToString());
+        command.Parameters.AddWithValue("$targetFolderId", (object?)rule.TargetFolderId?.ToString() ?? DBNull.Value);
+        command.Parameters.AddWithValue("$recipientContains", (object?)rule.RecipientContains ?? DBNull.Value);
+        command.Parameters.AddWithValue("$bodyContains", (object?)rule.BodyContains ?? DBNull.Value);
+        command.Parameters.AddWithValue("$markRead", rule.MarkRead);
+        command.Parameters.AddWithValue("$markFlagged", rule.MarkFlagged);
         command.Parameters.AddWithValue("$sortOrder", rule.SortOrder);
         await command.ExecuteNonQueryAsync(ct);
     }
@@ -54,18 +66,17 @@ public sealed class MailRuleRepository(MailDbContext db) : IMailRuleStore
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    private static MailRule Map(SqliteDataReader reader)
+    private static MailRule Map(SqliteDataReader reader) => new()
     {
-        var senderOrdinal = reader.GetOrdinal("sender_contains");
-        var subjectOrdinal = reader.GetOrdinal("subject_contains");
-        return new MailRule
-        {
-            Id = Guid.Parse(reader.GetString(reader.GetOrdinal("id"))),
-            AccountId = Guid.Parse(reader.GetString(reader.GetOrdinal("account_id"))),
-            SenderContains = reader.IsDBNull(senderOrdinal) ? null : reader.GetString(senderOrdinal),
-            SubjectContains = reader.IsDBNull(subjectOrdinal) ? null : reader.GetString(subjectOrdinal),
-            TargetFolderId = Guid.Parse(reader.GetString(reader.GetOrdinal("target_folder_id"))),
-            SortOrder = (int)reader.GetInt64(reader.GetOrdinal("sort_order")),
-        };
-    }
+        Id = Guid.Parse(reader.GetString(reader.GetOrdinal("id"))),
+        AccountId = Guid.Parse(reader.GetString(reader.GetOrdinal("account_id"))),
+        SenderContains = reader["sender_contains"] as string,
+        RecipientContains = reader["recipient_contains"] as string,
+        SubjectContains = reader["subject_contains"] as string,
+        BodyContains = reader["body_contains"] as string,
+        TargetFolderId = reader["target_folder_id"] is string targetFolderId ? Guid.Parse(targetFolderId) : null,
+        MarkRead = reader.GetInt64(reader.GetOrdinal("mark_read")) != 0,
+        MarkFlagged = reader.GetInt64(reader.GetOrdinal("mark_flagged")) != 0,
+        SortOrder = (int)reader.GetInt64(reader.GetOrdinal("sort_order")),
+    };
 }

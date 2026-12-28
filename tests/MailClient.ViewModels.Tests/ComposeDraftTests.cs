@@ -58,6 +58,33 @@ public sealed class ComposeDraftTests : IDisposable
         Stub.Of<IContactStore>((_, _) => Task.FromResult<IReadOnlyList<Contact>>([])));
 
     [Fact]
+    public async Task ATimeToSendAt_CanBeChosen()
+    {
+        var viewModel = NewViewModel();
+        await viewModel.PrepareNewAsync(_first.Id);
+        viewModel.To = "a@x";
+        await viewModel.ScheduleCommand.ExecuteAsync(DateTimeOffset.Now.AddMinutes(-1));
+        Assert.NotNull(viewModel.ErrorMessage);
+        Assert.Empty(_queued);
+
+        var time = DateTimeOffset.Now.AddDays(2);
+        await viewModel.ScheduleCommand.ExecuteAsync(time);
+        Assert.True(Assert.Single(_queued) is { IsScheduled: true });
+        Assert.Equal(time, _queued[0].NotBefore);
+        Assert.True(viewModel.IsQueued);
+    }
+
+    [Fact]
+    public void SuggestedTimes_AreAllAhead()
+    {
+        static string Of(DateTime now) => string.Join(" ", SendTimes.Suggest(now).Select(t => $"{t.Name}{t.Time.LocalDateTime:dHH}"));
+        Assert.Equal("1時間後1315 明日の朝1408 月曜の朝1608", Of(new DateTime(2026, 3, 13, 14, 5, 9))); // Friday
+        Assert.Equal("1時間後1506 今日の朝1508 明日の朝1608", Of(new DateTime(2026, 3, 15, 5, 0, 0))); // Sunday
+        Assert.Equal("1時間後1610 明日の朝1708 月曜の朝2308", Of(new DateTime(2026, 3, 16, 9, 0, 0))); // Monday
+        Assert.Equal("3/13(金) 14:05", SendTimes.Describe(new DateTimeOffset(new DateTime(2026, 3, 13, 14, 5, 0))));
+    }
+
+    [Fact]
     public async Task NewMessage_HasTheSignature_AndFollowsTheAccount()
     {
         var viewModel = NewViewModel();

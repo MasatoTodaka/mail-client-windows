@@ -18,10 +18,10 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
         command.CommandText = """
             INSERT INTO outbox_actions (
                 id, account_id, type, message_id, target_folder_id, payload_json,
-                created_at, attempt_count, last_error, is_blocked, not_before)
+                created_at, attempt_count, last_error, is_blocked, not_before, is_scheduled)
             VALUES (
                 $id, $accountId, $type, $messageId, $targetFolderId, $payloadJson,
-                $createdAt, $attemptCount, $lastError, $isBlocked, $notBefore);
+                $createdAt, $attemptCount, $lastError, $isBlocked, $notBefore, $isScheduled);
             """;
         command.Parameters.AddWithValue("$id", action.Id.ToString());
         command.Parameters.AddWithValue("$accountId", action.AccountId.ToString());
@@ -34,6 +34,7 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
         command.Parameters.AddWithValue("$lastError", (object?)action.LastError ?? DBNull.Value);
         command.Parameters.AddWithValue("$isBlocked", action.IsBlocked);
         command.Parameters.AddWithValue("$notBefore", (object?)action.NotBefore?.ToString("o") ?? DBNull.Value);
+        command.Parameters.AddWithValue("$isScheduled", action.IsScheduled);
         await command.ExecuteNonQueryAsync(ct);
     }
 
@@ -83,7 +84,7 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE outbox_actions SET is_blocked = 0, not_before = NULL WHERE id = $id;";
+        command.CommandText = "UPDATE outbox_actions SET is_blocked = 0, not_before = NULL, is_scheduled = 0 WHERE id = $id;";
         command.Parameters.AddWithValue("$id", actionId.ToString());
         await command.ExecuteNonQueryAsync(ct);
     }
@@ -127,6 +128,7 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
             LastError = GetNullableString("last_error"),
             NotBefore = GetNullableString("not_before") is { } notBefore
                 ? DateTimeOffset.Parse(notBefore, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) : null,
+            IsScheduled = reader.GetInt64(reader.GetOrdinal("is_scheduled")) != 0,
             IsBlocked = reader.GetInt64(reader.GetOrdinal("is_blocked")) != 0,
         };
     }

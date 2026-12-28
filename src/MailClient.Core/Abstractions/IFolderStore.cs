@@ -14,6 +14,12 @@ public interface IFolderStore
     // update, and returns the resulting counts (never below 0). null = no such folder.
     Task<(int Unread, int Total)?> AdjustCountsAsync(Guid folderId, int unreadDelta, int totalDelta, CancellationToken ct);
 
+    // Follows a renaming on the server, which gives the folders inside it a new path as well.
+    Task RenameAsync(MailFolder folder, string newFullName, char separator, string newDisplayName, CancellationToken ct);
+
+    // Together with its messages.
+    Task DeleteAsync(Guid folderId, CancellationToken ct);
+
     // Persists a new display order for a set of sibling folders (e.g. after a sidebar drag
     // reorder) — orderedFolderIds[i]'s sort_order becomes i.
     Task ReorderAsync(IReadOnlyList<Guid> orderedFolderIds, CancellationToken ct);

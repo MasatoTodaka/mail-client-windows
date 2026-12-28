@@ -49,6 +49,8 @@ internal sealed class FakeFolderStore : IFolderStore
     public Task SaveAsync(MailFolder folder, CancellationToken ct) => throw new NotImplementedException();
     public Task UpdateCountsAsync(Guid folderId, int unreadCount, int totalCount, CancellationToken ct) => throw new NotImplementedException();
     public Task<(int Unread, int Total)?> AdjustCountsAsync(Guid folderId, int unreadDelta, int totalDelta, CancellationToken ct) => throw new NotImplementedException();
+    public Task RenameAsync(MailFolder folder, string newFullName, char separator, string newDisplayName, CancellationToken ct) => throw new NotImplementedException();
+    public Task DeleteAsync(Guid folderId, CancellationToken ct) => throw new NotImplementedException();
     public Task ReorderAsync(IReadOnlyList<Guid> orderedFolderIds, CancellationToken ct) => throw new NotImplementedException();
 }
 

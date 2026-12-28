@@ -68,6 +68,79 @@ public sealed class MovedMessageTests : IAsyncLifetime
             await _sync.SyncFolderAsync(folder.Id, SyncDepth.RecentOnly, default);
     }
 
+    private FolderManager NewFolderManager() => new(
+        new AccountRepository(_db), _folders, _messages, Stub.Of<ICredentialStore>((_, _) => "p"), _processor, _server.CreateClient);
+
+    [Fact]
+    public async Task ARenamedFolder_KeepsItsMessages_AndTakesThoseInsideAlong()
+    {
+        var project = await AddFolderAsync("Project", MailFolderSpecialUse.None);
+        var inner = await AddFolderAsync("Project/Old", MailFolderSpecialUse.None);
+        var similar = await AddFolderAsync("Project2", MailFolderSpecialUse.None);
+        _server.Add("Project", "p");
+        await _sync.SyncFolderAsync(project.Id, SyncDepth.RecentOnly, default);
+
+        await NewFolderManager().RenameAsync(project, " Work ", default);
+
+        var renamed = await _folders.GetByIdAsync(project.Id, default);
+        Assert.Equal(("Work", "Work"), (renamed!.ImapFullName, renamed.DisplayName));
+        Assert.Equal("Work/Old", (await _folders.GetByIdAsync(inner.Id, default))!.ImapFullName);
+        Assert.Equal("Project2", (await _folders.GetByIdAsync(similar.Id, default))!.ImapFullName);
+        await _sync.SyncFolderAsync(project.Id, SyncDepth.RecentOnly, default);
+        Assert.Equal("p", Assert.Single(await _messages.GetPageAsync(project.Id, 0, 10, default)).MessageId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => NewFolderManager().RenameAsync(_inbox, "x", default));
+    }
+
+    [Fact]
+    public async Task ADeletedFolder_LeavesItsMessagesInTheTrash()
+    {
+        var project = await AddFolderAsync("Project", MailFolderSpecialUse.None);
+        _server.Add("Project", "p");
+        await _sync.SyncFolderAsync(project.Id, SyncDepth.RecentOnly, default);
+        // Taken out just before, which the server is yet to hear about.
+        await _messages.MoveAsync((await _messages.GetPageAsync(_inbox.Id, 0, 1, default))[0].Id, project.Id, default);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => NewFolderManager().DeleteAsync(_trash, default));
+        await NewFolderManager().DeleteAsync(project, default);
+        await _sync.SyncFolderAsync(_trash.Id, SyncDepth.RecentOnly, default);
+
+        Assert.Null(await _folders.GetByIdAsync(project.Id, default));
+        Assert.Contains("p", (await _messages.GetPageAsync(_trash.Id, 0, 10, default)).Select(m => m.MessageId));
+    }
+
+    [Fact]
+    public async Task Rules_LookAtTheText_AndMarkMessages()
+    {
+        var rules = new MailRuleRepository(_db);
+        var settings = new SettingsRepository(_db);
+        var search = new MailClient.Data.Search.FtsSearchIndex(_db);
+        var engine = new MailClient.Mail.Rules.MailRuleEngine(rules, _messages, _sync, _outbox, _processor,
+            new MailClient.ViewModels.Search.BodyDownloader(
+                _messages, _folders, new AccountRepository(_db), Stub.Of<ICredentialStore>((_, _) => "p"), settings,
+                Stub.Of<IMailSyncService>((_, _) => null), _server.CreateClient, new AppDataPaths(_root),
+                new MailClient.ViewModels.Search.BodyIndexer(_messages, search)));
+        async Task AddAsync(int order, Action<MailRule> set)
+        {
+            var rule = new MailRule { Id = Guid.NewGuid(), AccountId = _account.Id, SortOrder = order };
+            set(rule);
+            await rules.SaveAsync(rule, default);
+        }
+        await AddAsync(2, r => (r.SubjectContains, r.TargetFolderId) = ("target", _trash.Id));
+        await AddAsync(0, r => (r.BodyContains, r.TargetFolderId) = ("something else", _trash.Id));
+        await AddAsync(1, r => (r.BodyContains, r.TargetFolderId, r.MarkRead, r.MarkFlagged) = ("BODY OF tar", _archive.Id, true, true));
+
+        // Its text isn't here yet, so only the last rule would know it.
+        var message = (await _messages.GetPageAsync(_inbox.Id, 0, 10, default)).Single();
+        Assert.True(await engine.TryApplyAsync(message, default));
+        await _processor.ProcessAsync(_account.Id, default);
+
+        var stored = (await _messages.GetByIdAsync(message.Id, default))!;
+        Assert.Equal((_archive.Id, true, true), (stored.FolderId, stored.IsRead, stored.IsFlagged));
+        Assert.True(_server.Find("Archive", "target") is { Seen: true, Flagged: true });
+        Assert.False(await engine.TryApplyAsync(stored, default)); // nothing left to do
+        Assert.Equal(0, await engine.RunNowAsync(_account.Id, default));
+    }
+
     public Task DisposeAsync()
     {
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
@@ -721,6 +794,15 @@ public sealed class MovedMessageTests : IAsyncLifetime
                     return Task.FromResult(
                         (ByUid(wanted.Uid) is { } same && same.MessageId == wanted.MessageId ? same
                             : _folders[(string)args[0]!].LastOrDefault(e => e.MessageId == wanted.MessageId))?.Uid);
+                case "RenameFolderAsync":
+                    _folders[(string)args[1]!] = _folders[(string)args[0]!];
+                    _nextUid[(string)args[1]!] = _nextUid[(string)args[0]!];
+                    return Task.FromResult(((string)args[1]!, '/'));
+                case "DeleteFolderAsync":
+                    foreach (var entry in _folders[(string)args[0]!].ToList())
+                        Move((string)args[0]!, entry.MessageId, (string)args[1]!);
+                    _folders.Remove((string)args[0]!);
+                    return Task.CompletedTask;
                 case "SetFlagsAsync":
                     if (ByUid((uint)args[1]!) is { } changed)
                         (changed.Seen, changed.Flagged) = ((bool?)args[2] ?? changed.Seen, (bool?)args[3] ?? changed.Flagged);

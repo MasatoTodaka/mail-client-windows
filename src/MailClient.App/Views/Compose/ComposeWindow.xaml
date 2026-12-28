@@ -181,6 +181,23 @@
         <StackPanel Grid.Row="8" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
             <ProgressRing IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Width="16" Height="16" VerticalAlignment="Center" />
             <Button Content="閉じる" Click="OnCancelClick" />
+            <Button Content="あとで送信" ToolTipService.ToolTip="送信する日時を決める">
+                <Button.Flyout>
+                    <Flyout x:Name="ScheduleFlyout" Placement="TopEdgeAlignedRight" Opening="OnScheduleOpening">
+                        <StackPanel Width="300" Spacing="8">
+                            <StackPanel x:Name="SuggestedTimes" Spacing="4" />
+                            <CalendarDatePicker x:Name="ScheduleDate" Header="日付" HorizontalAlignment="Stretch" Margin="0,8,0,0" />
+                            <TimePicker x:Name="ScheduleTime" Header="時刻" HorizontalAlignment="Stretch" />
+                            <Button Content="この日時に送信" Click="OnScheduleClick" />
+                            <TextBlock
+                                Text="その時刻に、パソコンとこのアプリが動いている必要があります（ウィンドウは閉じていてもかまいません）。動いていなかったときは、次に起動したときに送信します。"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextSecondaryBrush}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
             <Button Content="送信" ToolTipService.ToolTip="Ctrl+Enter" Command="{x:Bind ViewModel.SendCommand}" Style="{ThemeResource AccentButtonStyle}" />
         </StackPanel>
     </Grid>

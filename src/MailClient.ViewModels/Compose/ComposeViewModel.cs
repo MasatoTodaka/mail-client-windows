@@ -382,7 +382,19 @@ public sealed partial class ComposeViewModel(
     private static string SizeLimitMessage => $"添付できるのは合計 {MaxAttachmentBytes / 1_000_000} MB までです。";
 
     [RelayCommand]
-    private async Task SendAsync()
+    private Task SendAsync() => SendAsync(null);
+
+    [RelayCommand]
+    private Task ScheduleAsync(DateTimeOffset time)
+    {
+        if (time > DateTimeOffset.Now.AddSeconds(30) && time < DateTimeOffset.Now.AddYears(1))
+            return SendAsync(time);
+        ErrorMessage = "送信する日時は、今より後の1年以内にしてください。";
+        return Task.CompletedTask;
+    }
+
+    // scheduledFor: null = now.
+    private async Task SendAsync(DateTimeOffset? scheduledFor)
     {
         ErrorMessage = null;
 
@@ -429,7 +441,7 @@ public sealed partial class ComposeViewModel(
             }
 
             var mimeMessage = new MimeMessage();
-            mimeMessage.Date = DateTimeOffset.Now;
+            mimeMessage.Date = scheduledFor?.ToLocalTime() ?? DateTimeOffset.Now;
             mimeMessage.From.Add(MailboxAddress.Parse(account.EmailAddress));
             foreach (var address in SplitAddresses(To))
                 mimeMessage.To.Add(MailboxAddress.Parse(address));
@@ -459,7 +471,8 @@ public sealed partial class ComposeViewModel(
                 Type = OutboxActionType.SendMessage,
                 PayloadJson = JsonSerializer.Serialize(new OutboxSendPayload(emlPath, _reply?.AnswersMessageId)),
                 CreatedAt = DateTimeOffset.UtcNow,
-                NotBefore = DateTimeOffset.UtcNow + SendDelay,
+                NotBefore = scheduledFor?.ToUniversalTime() ?? DateTimeOffset.UtcNow + SendDelay,
+                IsScheduled = scheduledFor is not null,
             };
             await outboxStore.EnqueueAsync(action, CancellationToken.None);
             _ = outboxProcessor.ProcessAsync(account.Id, CancellationToken.None);

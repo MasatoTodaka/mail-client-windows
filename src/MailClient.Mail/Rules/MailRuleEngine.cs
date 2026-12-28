@@ -8,18 +8,11 @@ public sealed class MailRuleEngine(
     IMessageStore messageStore,
     IMailSyncService syncService,
     IOutboxStore outboxStore,
-    IOutboxProcessor outboxProcessor) : IMailRuleEngine
+    IOutboxProcessor outboxProcessor,
+    IMessageTextSource textSource) : IMailRuleEngine
 {
-    public async Task<bool> TryApplyAsync(MailMessage message, CancellationToken ct)
-    {
-        var rules = await ruleStore.GetByAccountAsync(message.AccountId, ct);
-        var rule = rules.Where(r => Matches(r, message)).MinBy(r => r.SortOrder);
-        if (rule is null || rule.TargetFolderId == message.FolderId)
-            return false;
-
-        await MoveAsync(message, rule.TargetFolderId, ct);
-        return true;
-    }
+    public async Task<bool> TryApplyAsync(MailMessage message, CancellationToken ct) =>
+        await TryApplyAsync(await ruleStore.GetByAccountAsync(message.AccountId, ct), message, download: true, ct);
 
     public async Task<int> RunNowAsync(Guid accountId, CancellationToken ct)
     {
@@ -27,61 +20,101 @@ public sealed class MailRuleEngine(
         if (rules.Count == 0)
             return 0;
 
-        var messages = await messageStore.GetByAccountAsync(accountId, ct);
-        var movedCount = 0;
-        foreach (var message in messages)
+        var count = 0;
+        foreach (var message in await messageStore.GetByAccountAsync(accountId, ct))
         {
-            var rule = rules.Where(r => Matches(r, message)).MinBy(r => r.SortOrder);
-            if (rule is null || rule.TargetFolderId == message.FolderId)
-                continue;
-
-            await MoveAsync(message, rule.TargetFolderId, ct);
-            movedCount++;
+            if (await TryApplyAsync(rules, message, download: false, ct))
+                count++;
         }
-        return movedCount;
+        return count;
     }
 
-    // Mirrors ReadingPaneViewModel.MoveToSpecialFolderAsync's optimistic-local-update +
-    // Outbox-replay pattern, since a rule-triggered move must survive being offline the same way
-    // a user-initiated one does.
-    private async Task MoveAsync(MailMessage message, Guid targetFolderId, CancellationToken ct)
+    private async Task<bool> TryApplyAsync(IReadOnlyList<MailRule> rules, MailMessage message, bool download, CancellationToken ct)
     {
-        await messageStore.MoveAsync(message.Id, targetFolderId, ct);
+        string? text = null;
+        var isTextLoaded = false;
+        foreach (var rule in rules.OrderBy(r => r.SortOrder))
+        {
+            if (!MatchesHeaders(rule, message))
+                continue;
 
-        var unread = message.IsRead ? 0 : 1;
-        await syncService.AdjustFolderCountsAsync(message.FolderId, -unread, -1, ct);
-        await syncService.AdjustFolderCountsAsync(targetFolderId, unread, 1, ct);
+            if (!string.IsNullOrWhiteSpace(rule.BodyContains))
+            {
+                // Only now, as it may have to come from the server.
+                if (!isTextLoaded)
+                    text = await textSource.GetTextAsync(message, download, ct);
+                isTextLoaded = true;
+                if (!Contains(text, rule.BodyContains))
+                    continue;
+            }
+            return await ApplyAsync(rule, message, ct);
+        }
+        return false;
+    }
 
-        var action = new OutboxAction
+    private static bool Contains(string? text, string part) => text?.Contains(part, StringComparison.OrdinalIgnoreCase) == true;
+
+    private static bool MatchesHeaders(MailRule rule, MailMessage message)
+    {
+        // A rule with no conditions would match everything -- refuse it.
+        if (new[] { rule.SenderContains, rule.RecipientContains, rule.SubjectContains, rule.BodyContains }.All(string.IsNullOrWhiteSpace))
+            return false;
+
+        static bool Matches(string? part, params string?[] texts) =>
+            string.IsNullOrWhiteSpace(part) || texts.Any(t => Contains(t, part));
+        return Matches(rule.SenderContains, message.FromAddress, message.FromDisplay)
+            && Matches(rule.RecipientContains, message.ToRecipients, message.CcRecipients)
+            && Matches(rule.SubjectContains, message.Subject);
+    }
+
+    // Like MessageActionService: act on the local state at once and leave the server to the
+    // Outbox, since this must survive being offline the same way.
+    private async Task<bool> ApplyAsync(MailRule rule, MailMessage message, CancellationToken ct)
+    {
+        List<OutboxAction> actions = [];
+        void Enqueue(OutboxActionType type, Guid? targetFolderId = null) => actions.Add(new OutboxAction
         {
             Id = Guid.NewGuid(),
             AccountId = message.AccountId,
-            Type = OutboxActionType.Move,
+            Type = type,
             MessageId = message.Id,
             TargetFolderId = targetFolderId,
             CreatedAt = DateTimeOffset.UtcNow,
-        };
-        await outboxStore.EnqueueAsync(action, ct);
+        });
+
+        if (rule.MarkRead && !message.IsRead)
+        {
+            await messageStore.SetReadAsync(message.Id, true, ct);
+            message.IsRead = true;
+            await syncService.AdjustFolderCountsAsync(message.FolderId, -1, 0, ct);
+            Enqueue(OutboxActionType.MarkRead);
+        }
+
+        if (rule.MarkFlagged && !message.IsFlagged)
+        {
+            await messageStore.SetFlaggedAsync(message.Id, true, ct);
+            message.IsFlagged = true;
+            Enqueue(OutboxActionType.MarkFlagged);
+        }
+
+        if (rule.TargetFolderId is { } target && target != message.FolderId)
+        {
+            await messageStore.MoveAsync(message.Id, target, ct);
+            var unread = message.IsRead ? 0 : 1;
+            await syncService.AdjustFolderCountsAsync(message.FolderId, -unread, -1, ct);
+            await syncService.AdjustFolderCountsAsync(target, unread, 1, ct);
+            Enqueue(OutboxActionType.Move, target);
+        }
+
+        if (actions.Count == 0)
+            return false;
+        foreach (var action in actions)
+            await outboxStore.EnqueueAsync(action, ct);
+        if (rule.MarkFlagged)
+            await syncService.RefreshFlaggedFolderCountAsync(message.AccountId, ct);
 
         // Best-effort immediate replay; if offline this just no-ops and stays queued.
         _ = outboxProcessor.ProcessAsync(message.AccountId, CancellationToken.None);
-    }
-
-    private static bool Matches(MailRule rule, MailMessage message)
-    {
-        var hasSender = !string.IsNullOrWhiteSpace(rule.SenderContains);
-        var hasSubject = !string.IsNullOrWhiteSpace(rule.SubjectContains);
-        if (!hasSender && !hasSubject)
-            return false; // a rule with no conditions would match everything -- refuse it
-
-        if (hasSender &&
-            !message.FromAddress.Contains(rule.SenderContains!, StringComparison.OrdinalIgnoreCase) &&
-            !message.FromDisplay.Contains(rule.SenderContains!, StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        if (hasSubject && !message.Subject.Contains(rule.SubjectContains!, StringComparison.OrdinalIgnoreCase))
-            return false;
-
         return true;
     }
 }

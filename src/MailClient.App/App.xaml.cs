@@ -92,6 +92,18 @@ public partial class App : Application
 
         SetUpTrayIcon();
 
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Services.GetRequiredService<OutgoingViewModel>().ResumeAsync();
+            }
+            catch
+            {
+                // Tried again once an account is connected.
+            }
+        });
+
         var version = Windows.ApplicationModel.Package.Current.Id.Version;
         _ = Services.GetRequiredService<UpdateViewModel>().WatchAsync(
             new Version(version.Major, version.Minor, version.Build, version.Revision), CancellationToken.None);
