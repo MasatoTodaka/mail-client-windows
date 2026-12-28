@@ -15,7 +15,8 @@ public sealed partial class SettingsViewModel(
     IMailSyncService mailSyncService,
     ISettingsStore settingsStore,
     IThemeService themeService,
-    BodyDownloader bodyDownloader) : ViewModelBase
+    BodyDownloader bodyDownloader,
+    IProviderSignIn providerSignIn) : ViewModelBase
 {
     private bool _isLoadingThemeIndex;
     private bool _isLoadingNotificationsEnabled;
@@ -46,6 +47,49 @@ public sealed partial class SettingsViewModel(
     [ObservableProperty]
     private bool _updateCheckEnabled = true;
 
+    [ObservableProperty]
+    private string _googleClientId = string.Empty;
+
+    [ObservableProperty]
+    private string _googleClientSecret = string.Empty; // only what is typed in; never shown again
+
+    [ObservableProperty]
+    private string _googleClientSecretHint = string.Empty;
+
+    [ObservableProperty]
+    private string _microsoftClientId = string.Empty;
+
+    [ObservableProperty]
+    private string _signInSettingsStatus = string.Empty;
+
+    private async Task LoadSignInSettingsAsync()
+    {
+        GoogleClientId = await settingsStore.GetSignInClientIdAsync(SignInMethod.Google, CancellationToken.None) ?? string.Empty;
+        MicrosoftClientId = await settingsStore.GetSignInClientIdAsync(SignInMethod.Microsoft, CancellationToken.None) ?? string.Empty;
+        GoogleClientSecretHint = providerSignIn.HasGoogleClientSecret ? "登録済み（変更する場合だけ入力）" : string.Empty;
+    }
+
+    [RelayCommand]
+    private async Task SaveSignInSettingsAsync()
+    {
+        try
+        {
+            await settingsStore.SetSignInClientIdAsync(SignInMethod.Google, GoogleClientId.Trim(), CancellationToken.None);
+            await settingsStore.SetSignInClientIdAsync(SignInMethod.Microsoft, MicrosoftClientId.Trim(), CancellationToken.None);
+            if (GoogleClientSecret.Trim() is { Length: > 0 } secret)
+                providerSignIn.SaveGoogleClientSecret(secret);
+            else if (GoogleClientId.Trim().Length == 0)
+                providerSignIn.SaveGoogleClientSecret(string.Empty);
+            GoogleClientSecret = string.Empty;
+            await LoadSignInSettingsAsync();
+            SignInSettingsStatus = "保存しました。";
+        }
+        catch (Exception ex)
+        {
+            SignInSettingsStatus = $"保存できませんでした: {ex.Message}";
+        }
+    }
+
     // Raised after an account is deleted, so the sidebar can drop it without a full window reopen.
     public event EventHandler<Guid>? AccountDeleted;
 
@@ -71,6 +115,8 @@ public sealed partial class SettingsViewModel(
         Accounts.Clear();
         foreach (var account in accounts)
             Accounts.Add(account);
+
+        await LoadSignInSettingsAsync();
 
         _isLoadingThemeIndex = true;
         ThemeIndex = (int)themeService.Mode;

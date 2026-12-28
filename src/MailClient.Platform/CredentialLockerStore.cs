@@ -10,19 +10,56 @@ public sealed class CredentialLockerStore : ICredentialStore
 {
     private const string ImapResource = "MailClient.Imap";
     private const string SmtpResource = "MailClient.Smtp";
+    private const string TokenResource = "MailClient.Token";
 
-    public void SaveImapPassword(Guid accountId, string password) => Save(ImapResource, accountId, password);
+    // The locker takes about 1,200 characters at a time, and Microsoft's tokens can be longer.
+    private const int TokenPartLength = 1000;
+    private const int MaxTokenParts = 8;
 
-    public void SaveSmtpPassword(Guid accountId, string password) => Save(SmtpResource, accountId, password);
+    public void SaveImapPassword(Guid accountId, string password)
+    {
+        RemoveToken(accountId);
+        Save(ImapResource, accountId, password);
+    }
 
-    public string? GetImapPassword(Guid accountId) => TryRetrieve(ImapResource, accountId);
+    public void SaveSmtpPassword(Guid accountId, string password)
+    {
+        RemoveToken(accountId);
+        Save(SmtpResource, accountId, password);
+    }
 
-    public string? GetSmtpPassword(Guid accountId) => TryRetrieve(SmtpResource, accountId);
+    public void SaveSignInToken(Guid accountId, string token)
+    {
+        var parts = token.Chunk(TokenPartLength).Select(p => new string(p)).ToList();
+        if (parts.Count is 0 or > MaxTokenParts)
+            throw new InvalidOperationException("サインインの情報を保存できません。");
+
+        Remove(accountId);
+        for (var i = 0; i < parts.Count; i++)
+            Save($"{TokenResource}.{i}", accountId, parts[i]);
+    }
+
+    public string? GetSignInToken(Guid accountId)
+    {
+        var parts = Enumerable.Range(0, MaxTokenParts).Select(i => TryRetrieve($"{TokenResource}.{i}", accountId)).TakeWhile(p => p is not null);
+        return string.Concat(parts) is { Length: > 0 } token ? token : null;
+    }
+
+    private static void RemoveToken(Guid accountId)
+    {
+        for (var i = 0; i < MaxTokenParts; i++)
+            RemoveIfExists($"{TokenResource}.{i}", accountId);
+    }
+
+    public string? GetImapPassword(Guid accountId) => TryRetrieve(ImapResource, accountId) ?? GetSignInToken(accountId);
+
+    public string? GetSmtpPassword(Guid accountId) => TryRetrieve(SmtpResource, accountId) ?? GetSignInToken(accountId);
 
     public void Remove(Guid accountId)
     {
         RemoveIfExists(ImapResource, accountId);
         RemoveIfExists(SmtpResource, accountId);
+        RemoveToken(accountId);
     }
 
     private static void Save(string resource, Guid accountId, string password)

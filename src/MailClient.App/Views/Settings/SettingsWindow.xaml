@@ -113,6 +113,24 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
+            <Expander Header="Google・Microsoft のサインイン" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,8,0,0">
+                <StackPanel Spacing="8">
+                    <TextBlock
+                        Text="Google や Microsoft のアカウントをブラウザーのサインインで追加するには、このアプリを Google や Microsoft に登録して、発行されたクライアント ID をここに入力します。"
+                        Foreground="{ThemeResource TextSecondaryBrush}"
+                        TextWrapping="Wrap"
+                        FontSize="12" />
+                    <HyperlinkButton Content="登録の手順" NavigateUri="https://github.com/MasatoTodaka/mail-client-windows/blob/master/docs/sign-in.md" Padding="0" />
+                    <TextBox Header="Google のクライアント ID" Text="{x:Bind ViewModel.GoogleClientId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsSpellCheckEnabled="False" />
+                    <PasswordBox Header="Google のクライアント シークレット" PlaceholderText="{x:Bind ViewModel.GoogleClientSecretHint, Mode=OneWay}" Password="{x:Bind ViewModel.GoogleClientSecret, Mode=TwoWay}" />
+                    <TextBox Header="Microsoft のアプリケーション（クライアント）ID" Text="{x:Bind ViewModel.MicrosoftClientId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsSpellCheckEnabled="False" />
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <Button Content="保存" Command="{x:Bind ViewModel.SaveSignInSettingsCommand}" />
+                        <TextBlock Text="{x:Bind ViewModel.SignInSettingsStatus, Mode=OneWay}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </Expander>
+
             <TextBlock Text="更新" Style="{ThemeResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
             <ToggleSwitch Header="新しいバージョンがあるときに知らせる" IsOn="{x:Bind ViewModel.UpdateCheckEnabled, Mode=TwoWay}" />
             <TextBlock Text="1日に1回、配布元の GitHub に最新のバージョンを確認します。" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" FontSize="12" />

@@ -12,6 +12,12 @@ public sealed partial class AddAccountDialog : ContentDialog
     {
         ViewModel = viewModel;
         InitializeComponent();
+        ViewModel.OpenBrowser = async address =>
+        {
+            if (!await Windows.System.Launcher.LaunchUriAsync(address))
+                throw new InvalidOperationException("ブラウザーを開けませんでした。");
+        };
+        Closed += (_, _) => ViewModel.CancelSignInCommand.Execute(null);
     }
 
     private async void OnPrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)

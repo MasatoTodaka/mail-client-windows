@@ -1,12 +1,13 @@
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
+using MailClient.Mail.SignIn;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
 
 namespace MailClient.Mail.Smtp;
 
-public sealed class SmtpSender : ISmtpSender
+public sealed class SmtpSender(IAccessTokenSource? tokens = null) : ISmtpSender
 {
     public async Task SendAsync(Account account, string password, byte[] mimeMessage, CancellationToken ct)
     {
@@ -24,12 +25,19 @@ public sealed class SmtpSender : ISmtpSender
         try
         {
             await client.ConnectAsync(account.SmtpHost, account.SmtpPort, options, ct);
-            await client.AuthenticateAsync(account.SmtpUsername, password, ct);
+            await client.SignInAsync(account, account.SmtpUsername, password, tokens, ct);
             await client.SendAsync(message, ct);
+        }
+        catch (SignInRequiredException ex)
+        {
+            throw new SmtpAuthenticationException(ex.Message, ex);
         }
         catch (AuthenticationException ex)
         {
-            throw new SmtpAuthenticationException("SMTP認証に失敗しました。ユーザー名またはパスワードを確認してください。", ex);
+            throw new SmtpAuthenticationException(
+                account.SignIn == SignInMethod.Password
+                    ? "SMTP認証に失敗しました。ユーザー名またはパスワードを確認してください。"
+                    : "送信サーバーがサインインを受け付けませんでした。会社や学校のアカウントでは、管理者が SMTP での送信を許可している必要があります。", ex);
         }
         catch (SmtpCommandException ex) when ((int)ex.StatusCode >= 500)
         {

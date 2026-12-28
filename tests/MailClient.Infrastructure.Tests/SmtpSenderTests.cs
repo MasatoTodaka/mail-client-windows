@@ -40,8 +40,25 @@ public sealed class SmtpSenderTests
         Assert.Contains("Subject: x", data);
     }
 
+    [Fact]
+    public async Task AnAccountSignedInElsewhere_UsesItsAccessToken()
+    {
+        List<string> calls = [];
+        var tokens = MovedMessageTests.Stub.Of<IAccessTokenSource>((method, _) =>
+        {
+            calls.Add(method.Name);
+            return method.Name == "GetAccessTokenAsync" ? Task.FromResult("access") : null;
+        });
+        var (commands, _) = await SendAsync(_ => null, tokens);
+        Assert.Contains($"AUTH XOAUTH2 {Convert.ToBase64String("user=u\u0001auth=Bearer access\u0001\u0001"u8)}", commands);
+        Assert.Equal(["GetAccessTokenAsync"], calls);
+
+        await Assert.ThrowsAsync<SmtpAuthenticationException>(() => SendAsync(c => c.StartsWith("AUTH") ? "535 no" : null, tokens));
+        Assert.Equal("ForgetAccessToken", calls[^1]);
+    }
+
     // answer: null = the usual reply, "" = hang up.
-    private static async Task<(List<string> Commands, string Data)> SendAsync(Func<string, string?> answer)
+    private static async Task<(List<string> Commands, string Data)> SendAsync(Func<string, string?> answer, IAccessTokenSource? tokens = null)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -61,7 +78,7 @@ public sealed class SmtpSenderTests
                     return;
                 await writer.WriteLineAsync(reply ?? command.Split(' ')[0] switch
                 {
-                    "EHLO" => "250-test\r\n250 AUTH PLAIN",
+                    "EHLO" => "250-test\r\n250 AUTH PLAIN XOAUTH2",
                     "AUTH" => "235 ok",
                     "DATA" => "354 go",
                     "QUIT" => "221 bye",
@@ -79,10 +96,11 @@ public sealed class SmtpSenderTests
         {
             Id = Guid.NewGuid(), DisplayName = "", EmailAddress = "me@example.test",
             ImapHost = "", ImapPort = 1, ImapSecurity = SecurityMode.None, ImapUsername = "",
+            SignIn = tokens is null ? SignInMethod.Password : SignInMethod.Google,
             SmtpHost = "127.0.0.1", SmtpPort = ((IPEndPoint)listener.LocalEndpoint).Port, SmtpSecurity = SecurityMode.None, SmtpUsername = "u",
         };
         var mime = "From: me@example.test\r\nTo: visible@example.test\r\nBcc: hidden@example.test\r\nSubject: x\r\n\r\nbody\r\n"u8.ToArray();
-        await new SmtpSender().SendAsync(account, "p", mime, default).WaitAsync(TimeSpan.FromSeconds(20));
+        await new SmtpSender(tokens).SendAsync(account, "p", mime, default).WaitAsync(TimeSpan.FromSeconds(20));
         await server.WaitAsync(TimeSpan.FromSeconds(20));
         return (commands, data.ToString());
     }

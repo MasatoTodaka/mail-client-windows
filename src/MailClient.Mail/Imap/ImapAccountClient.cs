@@ -1,3 +1,4 @@
+using MailClient.Mail.SignIn;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
 using MailClient.Core.Text;
@@ -10,7 +11,7 @@ using MailFolder = MailClient.Core.Models.MailFolder;
 
 namespace MailClient.Mail.Imap;
 
-public sealed class ImapAccountClient : IImapAccountClient
+public sealed class ImapAccountClient(IAccessTokenSource? tokens = null) : IImapAccountClient
 {
     private readonly ImapClient _client = new();
     private Guid _accountId;
@@ -30,11 +31,18 @@ public sealed class ImapAccountClient : IImapAccountClient
         try
         {
             await _client.ConnectAsync(account.ImapHost, account.ImapPort, options, ct);
-            await _client.AuthenticateAsync(account.ImapUsername, password, ct);
+            await _client.SignInAsync(account, account.ImapUsername, password, tokens, ct);
+        }
+        catch (SignInRequiredException ex)
+        {
+            throw new ImapAuthenticationException(ex.Message, ex);
         }
         catch (AuthenticationException ex)
         {
-            throw new ImapAuthenticationException("IMAP認証に失敗しました。ユーザー名またはパスワードを確認してください。", ex);
+            throw new ImapAuthenticationException(
+                account.SignIn == SignInMethod.Password
+                    ? "IMAP認証に失敗しました。ユーザー名またはパスワードを確認してください。"
+                    : "メールサーバーがサインインを受け付けませんでした。メールの設定で IMAP が有効になっているか確認してください。", ex);
         }
         catch (Exception ex) when (ex is not ImapAuthenticationException and not OperationCanceledException)
         {
