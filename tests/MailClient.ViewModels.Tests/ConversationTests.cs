@@ -9,7 +9,7 @@ namespace MailClient.ViewModels.Tests;
 
 public sealed class ConversationTests
 {
-    private readonly MailFolder _inbox = Folder(MailFolderSpecialUse.Inbox), _sent = Folder(MailFolderSpecialUse.Sent);
+    private readonly MailFolder _inbox = Folder(MailFolderSpecialUse.Inbox), _sent = Folder(MailFolderSpecialUse.Sent), _otherSent = Folder(MailFolderSpecialUse.Sent);
     private readonly List<MailMessage> _stored = [];
     private readonly MessageListViewModel _viewModel;
     private readonly List<bool> _saved = [];
@@ -18,9 +18,12 @@ public sealed class ConversationTests
     {
         var store = Stub.Of<IMessageStore>((method, args) => method == "GetMinUidAsync"
             ? Task.FromResult<uint?>(1)
+            : method == "GetInboxesPageAsync"
+            ? Task.FromResult<IReadOnlyList<MailMessage>>(
+                _stored.Where(m => m.FolderId != _sent.Id && m.FolderId != _otherSent.Id).OrderByDescending(m => m.Date).Take((int)args[1]!).Select(Copy).ToList())
             : Task.FromResult<IReadOnlyList<MailMessage>>(
                 _stored.Where(m => m.FolderId == (Guid)args[0]!).OrderByDescending(m => m.Date).Take((int)args[2]!).Select(Copy).ToList()));
-        var folders = Stub.Of<IFolderStore>((_, _) => Task.FromResult<IReadOnlyList<MailFolder>>([_inbox, _sent]));
+        var folders = Stub.Of<IFolderStore>((_, _) => Task.FromResult<IReadOnlyList<MailFolder>>([_inbox, _sent, _otherSent]));
         var settings = Stub.Of<ISettingsStore>((method, args) =>
         {
             if (method == "GetConversationViewAsync")
@@ -53,6 +56,22 @@ public sealed class ConversationTests
             MessageId = id, InReplyTo = inReplyTo, References = references, Subject = id, FromDisplay = "", FromAddress = "",
             ToRecipients = "", Date = DateTimeOffset.UnixEpoch.AddDays(_stored.Count), IsRead = isRead,
         });
+
+    [Fact]
+    public async Task AllInboxes_IncludeTheRepliesFromEveryAccount()
+    {
+        Add("a");
+        Add("b", folder: Folder(MailFolderSpecialUse.Inbox));
+        Add("re-a", "a", folder: _sent);
+        Add("re-b", "b", folder: _otherSent);
+        await _viewModel.LoadAsync(new MailFolder
+        {
+            Id = Guid.NewGuid(), AccountId = Guid.Empty, DisplayName = "", SpecialUse = MailFolderSpecialUse.AllInboxes,
+        });
+
+        Assert.Equal(["b ▸ 2件", "a ▸ 2件"], _viewModel.Messages.Select(m => $"{m.Subject} {m.ConversationLabel}"));
+        Assert.False(_viewModel.CanLoadMore);
+    }
 
     private string Rows => string.Join(" ", _viewModel.Messages.Select(m => (m.IsConversationChild ? "-" : "") + m.Subject));
 

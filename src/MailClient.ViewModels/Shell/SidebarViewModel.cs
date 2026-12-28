@@ -45,6 +45,24 @@ public sealed partial class SidebarViewModel : ViewModelBase
 
     public ObservableCollection<AccountNode> Accounts { get; } = [];
 
+    // The entry for all inboxes together; empty with a single account, where it would be no use.
+    public ObservableCollection<MailFolder> UnifiedFolders { get; } = [];
+
+    private readonly MailFolder _allInboxes = new()
+    {
+        Id = new Guid("a11b0c5e-0000-4000-8000-000000000001"),
+        AccountId = Guid.Empty,
+        DisplayName = "すべての受信トレイ",
+        SpecialUse = MailFolderSpecialUse.AllInboxes,
+    };
+
+    private void RecalculateUnread(AccountNode node)
+    {
+        node.RecalculateUnreadTotal();
+        _allInboxes.UnreadCount = Accounts.SelectMany(a => a.Folders)
+            .Where(f => f.SpecialUse == MailFolderSpecialUse.Inbox).Sum(f => f.UnreadCount);
+    }
+
     public event EventHandler<MailFolder>? FolderSelected;
 
     [RelayCommand]
@@ -58,6 +76,11 @@ public sealed partial class SidebarViewModel : ViewModelBase
         Accounts.Clear();
         foreach (var account in accounts)
             Accounts.Add(new AccountNode(account));
+
+        if (Accounts.Count < 2)
+            UnifiedFolders.Clear();
+        else if (UnifiedFolders.Count == 0)
+            UnifiedFolders.Add(_allInboxes);
 
         foreach (var node in Accounts)
             _ = ConnectAndListFoldersAsync(node);
@@ -75,7 +98,7 @@ public sealed partial class SidebarViewModel : ViewModelBase
 
             folder.UnreadCount = e.UnreadCount;
             folder.TotalCount = e.TotalCount;
-            node.RecalculateUnreadTotal();
+            RecalculateUnread(node);
             return;
         }
     }
@@ -148,7 +171,7 @@ public sealed partial class SidebarViewModel : ViewModelBase
             node.Folders.Clear();
             foreach (var folder in reconciled.OrderBy(f => f.SortOrder).ThenBy(f => f.DisplayName, StringComparer.Ordinal))
                 node.Folders.Add(folder);
-            node.RecalculateUnreadTotal();
+            RecalculateUnread(node);
 
             // Fire-and-forget: warms up INBOX so it's ready by the time the user clicks it.
             // MessageListViewModel syncs on-demand too, so a race here just means a redundant sync.

@@ -131,8 +131,8 @@ public sealed class MessageRepositoryFtsTriggerTests : IAsyncLifetime
         await messageStore.SaveAsync(NewMessage(messageId, uid: 1, subject: "Updated subject"), default);
 
         var index = new FtsSearchIndex(_db);
-        var oldResults = await index.SearchAsync("Original", accountId: null, limit: 10, default);
-        var newResults = await index.SearchAsync("Updated", accountId: null, limit: 10, default);
+        var oldResults = await index.SearchAsync("Original", filter: null, limit: 10, default);
+        var newResults = await index.SearchAsync("Updated", filter: null, limit: 10, default);
         Assert.Empty(oldResults);
         Assert.Single(newResults);
     }
@@ -147,7 +147,7 @@ public sealed class MessageRepositoryFtsTriggerTests : IAsyncLifetime
         await messageStore.DeleteAsync(messageId, default);
 
         var index = new FtsSearchIndex(_db);
-        var results = await index.SearchAsync("Disappearing", accountId: null, limit: 10, default);
+        var results = await index.SearchAsync("Disappearing", filter: null, limit: 10, default);
         Assert.Empty(results);
     }
 

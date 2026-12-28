@@ -93,6 +93,27 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         return Convert.ToInt32(await command.ExecuteScalarAsync(ct));
     }
 
+    public async Task<IReadOnlyList<MailMessage>> GetInboxesPageAsync(int skip, int take, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT * FROM messages
+            WHERE is_deleted = 0 AND folder_id IN (SELECT id FROM folders WHERE special_use = $inbox)
+            ORDER BY date DESC, uid DESC LIMIT $take OFFSET $skip;
+            """;
+        command.Parameters.AddWithValue("$inbox", (int)MailFolderSpecialUse.Inbox);
+        command.Parameters.AddWithValue("$take", take);
+        command.Parameters.AddWithValue("$skip", skip);
+
+        var messages = new List<MailMessage>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            messages.Add(Map(reader));
+        return messages;
+    }
+
     public async Task<IReadOnlyList<MailMessage>> GetTodayPageAsync(Guid accountId, int skip, int take, CancellationToken ct)
     {
         var (start, end) = TodayRangeUtc();
@@ -281,7 +302,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         command.Parameters.AddWithValue("$ccRecipients", (object?)message.CcRecipients ?? DBNull.Value);
         command.Parameters.AddWithValue("$replyTo", (object?)message.ReplyTo ?? DBNull.Value);
         command.Parameters.AddWithValue("$unsubscribe", (object?)message.Unsubscribe ?? DBNull.Value);
-        command.Parameters.AddWithValue("$date", message.Date.ToString("o"));
+        command.Parameters.AddWithValue("$date", message.Date.ToUniversalTime().ToString("o"));
         command.Parameters.AddWithValue("$snippet", message.Snippet);
         command.Parameters.AddWithValue("$isRead", message.IsRead);
         command.Parameters.AddWithValue("$isFlagged", message.IsFlagged);
@@ -402,7 +423,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText = "UPDATE messages SET date = $date WHERE id = $id;";
-        command.Parameters.AddWithValue("$date", date.ToString("o"));
+        command.Parameters.AddWithValue("$date", date.ToUniversalTime().ToString("o"));
         command.Parameters.AddWithValue("$id", messageId.ToString());
         await command.ExecuteNonQueryAsync(ct);
     }
@@ -580,7 +601,7 @@ public sealed class MessageRepository(MailDbContext db) : IMessageStore
             CcRecipients = GetNullableString("cc_recipients"),
             ReplyTo = GetNullableString("reply_to"),
             Unsubscribe = GetNullableString("unsubscribe"),
-            Date = DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("date")), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            Date = DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("date")), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToLocalTime(),
             Snippet = reader.GetString(reader.GetOrdinal("snippet")),
             IsRead = GetBool("is_read"),
             IsFlagged = GetBool("is_flagged"),

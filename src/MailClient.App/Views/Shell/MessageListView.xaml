@@ -54,6 +54,12 @@
                     FontSize="26"
                     FontWeight="Bold"
                     Visibility="{x:Bind SearchViewModel.IsSearchActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                <Button
+                    Grid.Column="3"
+                    Content="検索を終わる"
+                    Command="{x:Bind SearchViewModel.CloseCommand}"
+                    Margin="8,0,0,0"
+                    Visibility="{x:Bind SearchViewModel.IsSearchActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
                 <ToggleButton
                     Grid.Column="3"
                     Content="会話"
@@ -71,6 +77,66 @@
                     Visibility="{x:Bind EmptyTrashVisibility(ViewModel.IsTrash, SearchViewModel.IsSearchActive), Mode=OneWay}" />
                 <ProgressRing Grid.Column="1" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Width="18" Height="18" VerticalAlignment="Center" />
             </Grid>
+            <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button
+                Grid.Column="1"
+                Height="40"
+                CornerRadius="12"
+                ToolTipService.ToolTip="検索を絞り込む"
+                AutomationProperties.Name="検索を絞り込む">
+                <Grid>
+                    <FontIcon Glyph="&#xE71C;" FontSize="16" />
+                    <Ellipse
+                        Width="8"
+                        Height="8"
+                        Margin="0,-4,-4,0"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        Fill="{ThemeResource AccentBrush}"
+                        Visibility="{x:Bind SearchViewModel.IsFiltered, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                </Grid>
+                <Button.Flyout>
+                    <Flyout Placement="BottomEdgeAlignedRight" Opening="OnFilterOpening">
+                        <StackPanel Width="280" Spacing="12">
+                            <TextBox
+                                Header="差出人"
+                                PlaceholderText="名前またはアドレスの一部"
+                                Text="{x:Bind SearchViewModel.Sender, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <CalendarDatePicker
+                                    Header="この日から"
+                                    PlaceholderText="指定なし"
+                                    HorizontalAlignment="Stretch"
+                                    Date="{x:Bind SearchViewModel.FromDate, Mode=TwoWay}" />
+                                <CalendarDatePicker
+                                    Grid.Column="1"
+                                    Header="この日まで"
+                                    PlaceholderText="指定なし"
+                                    HorizontalAlignment="Stretch"
+                                    Date="{x:Bind SearchViewModel.ToDate, Mode=TwoWay}" />
+                            </Grid>
+                            <ComboBox
+                                Header="探す場所"
+                                HorizontalAlignment="Stretch"
+                                ItemsSource="{x:Bind SearchViewModel.Places}"
+                                SelectedItem="{x:Bind SearchViewModel.Place, Mode=TwoWay}"
+                                DisplayMemberPath="Name" />
+                            <ToggleSwitch
+                                Header="添付ファイルのあるメールだけ"
+                                IsOn="{x:Bind SearchViewModel.WithAttachments, Mode=TwoWay}" />
+                            <Button Content="絞り込みを解除" Command="{x:Bind SearchViewModel.ClearFilterCommand}" />
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
             <AutoSuggestBox
                 x:Name="SearchBox"
                 ToolTipService.ToolTip="Ctrl+F"
@@ -79,6 +145,7 @@
                 CornerRadius="12"
                 Height="40"
                 Text="{x:Bind SearchViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            </Grid>
             <TextBlock
                 Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
                 Foreground="{ThemeResource SystemFillColorCriticalBrush}"
@@ -230,18 +297,26 @@
             ItemsSource="{x:Bind SearchViewModel.Results}"
             ItemContainerStyle="{StaticResource MessageCardStyle}"
             x:Name="ResultsList"
-            SelectionMode="Single"
+            SelectionMode="Extended"
             SelectionChanged="OnSearchResultSelectionChanged"
             Visibility="{x:Bind SearchViewModel.IsSearchActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+            <ListView.Footer>
+                <Button
+                    Content="もっと見る"
+                    Margin="0,8,12,16"
+                    HorizontalAlignment="Stretch"
+                    Command="{x:Bind SearchViewModel.LoadMoreCommand}"
+                    Visibility="{x:Bind SearchViewModel.CanLoadMore, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+            </ListView.Footer>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="abstractions:SearchResult">
-                    <Grid ColumnSpacing="12" AutomationProperties.Name="{x:Bind Message.Subject}">
+                    <Grid ColumnSpacing="12" AutomationProperties.Name="{x:Bind Message.Subject}" ContextRequested="OnMessageContextRequested">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Spacing="2">
-                            <TextBlock Text="{x:Bind Message.FromDisplay}" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{x:Bind Message.FromDisplay}" FontSize="14.5" FontWeight="{x:Bind Message.IsRead, Converter={StaticResource BoolToFontWeightConverter}, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
                             <TextBlock
                                 Text="{x:Bind Message.Subject}"
                                 FontSize="13.5"
@@ -252,12 +327,22 @@
                                 FontSize="12.5"
                                 TextTrimming="CharacterEllipsis" />
                         </StackPanel>
-                        <TextBlock
-                            Grid.Column="1"
-                            Text="{x:Bind Message.Date, Converter={StaticResource DateTimeOffsetToShortStringConverter}}"
-                            Foreground="{ThemeResource TextSecondaryBrush}"
-                            FontSize="12"
-                            VerticalAlignment="Top" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
+                            <FontIcon
+                                Glyph="&#xE129;"
+                                FontSize="12"
+                                Foreground="{ThemeResource FlagBrush}"
+                                Visibility="{x:Bind Message.IsFlagged, Converter={StaticResource BoolToVisibilityConverter}, Mode=OneWay}" />
+                            <FontIcon
+                                Glyph="&#xE723;"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextSecondaryBrush}"
+                                Visibility="{x:Bind Message.HasAttachments, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            <TextBlock
+                                Text="{x:Bind Message.Date, Converter={StaticResource DateTimeOffsetToShortStringConverter}}"
+                                Foreground="{ThemeResource TextSecondaryBrush}"
+                                FontSize="12" />
+                        </StackPanel>
                     </Grid>
                 </DataTemplate>
             </ListView.ItemTemplate>

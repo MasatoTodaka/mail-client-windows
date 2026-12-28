@@ -6,17 +6,18 @@ namespace MailClient.Data.Search;
 
 public sealed class FtsSearchIndex(MailDbContext db) : ISearchIndex
 {
-    public async Task<IReadOnlyList<SearchResult>> SearchAsync(string query, Guid? accountId, int limit, CancellationToken ct)
+    public async Task<IReadOnlyList<SearchResult>> SearchAsync(string query, SearchFilter? filter, int limit, CancellationToken ct)
     {
         var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (terms.Length == 0)
+        filter ??= new SearchFilter();
+        if (terms.Length == 0 && filter.IsEmpty)
             return [];
 
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
 
         await using var command = connection.CreateCommand();
-        var conditions = new List<string>();
+        var conditions = new List<string> { "m.is_deleted = 0" };
 
         // Quoting avoids FTS5 query-syntax errors on user input containing '-', '"', etc.
         var indexed = terms.Where(IsIndexable).Select(t => $"\"{t.Replace("\"", "\"\"")}\"").ToList();
@@ -34,19 +35,34 @@ public sealed class FtsSearchIndex(MailDbContext db) : ISearchIndex
                 (messages_fts.subject LIKE $like{n} ESCAPE '\' OR messages_fts.from_display LIKE $like{n} ESCAPE '\'
                  OR messages_fts.from_address LIKE $like{n} ESCAPE '\' OR messages_fts.body LIKE $like{n} ESCAPE '\')
                 """);
-            command.Parameters.AddWithValue($"$like{n}", $"%{term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_")}%");
+            command.Parameters.AddWithValue($"$like{n}", Containing(term));
         }
+
+        void Require(string condition, string parameter, object? value)
+        {
+            if (value is null)
+                return;
+            conditions.Add(condition);
+            command.Parameters.AddWithValue(parameter, value);
+        }
+        Require("m.account_id = $accountId", "$accountId", filter.AccountId?.ToString());
+        Require("m.folder_id = $folderId", "$folderId", filter.FolderId?.ToString());
+        Require("m.date >= $from", "$from", filter.From?.ToUniversalTime().ToString("o"));
+        Require("m.date < $before", "$before", filter.Before?.ToUniversalTime().ToString("o"));
+        Require(
+            @"(m.from_display LIKE $sender ESCAPE '\' OR m.from_address LIKE $sender ESCAPE '\')", "$sender",
+            string.IsNullOrWhiteSpace(filter.Sender) ? null : Containing(filter.Sender.Trim()));
+        if (filter.WithAttachments)
+            conditions.Add("m.has_attachments = 1");
 
         command.CommandText = $"""
             SELECT m.*, messages_fts.body AS fts_body
             FROM messages_fts
             JOIN messages m ON m.rowid = messages_fts.rowid
-            WHERE m.is_deleted = 0 AND {string.Join(" AND ", conditions)}
-              AND ($accountId IS NULL OR m.account_id = $accountId)
+            WHERE {string.Join(" AND ", conditions)}
             ORDER BY m.date DESC
             LIMIT $limit;
             """;
-        command.Parameters.AddWithValue("$accountId", accountId is null ? DBNull.Value : accountId.Value.ToString());
         command.Parameters.AddWithValue("$limit", limit);
 
         var results = new List<SearchResult>();
@@ -58,6 +74,8 @@ public sealed class FtsSearchIndex(MailDbContext db) : ISearchIndex
         }
         return results;
     }
+
+    private static string Containing(string text) => $"%{text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_")}%";
 
     // trigram = three characters at least.
     private static bool IsIndexable(string term) => term.EnumerateRunes().Count() >= 3;

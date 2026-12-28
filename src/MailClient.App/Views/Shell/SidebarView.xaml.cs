@@ -1,6 +1,7 @@
 using MailClient.App.Views.Compose;
 using MailClient.App.Views.Settings;
 using MailClient.Core.Models;
+using MailClient.ViewModels.Common;
 using MailClient.ViewModels.Compose;
 using MailClient.ViewModels.Settings;
 using MailClient.ViewModels.Shell;
@@ -14,11 +15,13 @@ public sealed partial class SidebarView : UserControl
 {
     public SidebarViewModel ViewModel { get; }
     public OutgoingViewModel Outgoing { get; }
+    public UpdateViewModel Update { get; }
 
     public SidebarView()
     {
         ViewModel = App.Services.GetRequiredService<SidebarViewModel>();
         Outgoing = App.Services.GetRequiredService<OutgoingViewModel>();
+        Update = App.Services.GetRequiredService<UpdateViewModel>();
         InitializeComponent();
 
         Loaded += async (_, _) =>
@@ -34,6 +37,14 @@ public sealed partial class SidebarView : UserControl
     public Task OpenNewMessageAsync() => ComposeWindow.OpenNewAsync((_selectedList?.SelectedItem as MailFolder)?.AccountId);
 
     private void OnOutgoingClick(object sender, RoutedEventArgs e) => OutgoingWindow.ShowSingle();
+
+    private Visibility AnyVisibility(object? value) => value is null ? Visibility.Collapsed : Visibility.Visible;
+
+    private async void OnUpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (Update.Available is { } release)
+            await Windows.System.Launcher.LaunchUriAsync(release.Page);
+    }
 
     private string FailedText(int count) => $"送信できていないメールが{count}通あります";
 

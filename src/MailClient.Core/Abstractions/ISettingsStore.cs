@@ -27,6 +27,12 @@ public interface ISettingsStore
     Task<bool> GetConversationViewAsync(CancellationToken ct);
     Task SetConversationViewAsync(bool enabled, CancellationToken ct);
 
+    // Asks GitHub once a day whether there is a newer version. Default: on.
+    Task<bool> GetUpdateCheckEnabledAsync(CancellationToken ct);
+    Task SetUpdateCheckEnabledAsync(bool enabled, CancellationToken ct);
+    Task<string?> GetSkippedVersionAsync(CancellationToken ct); // the user doesn't want to hear about it again
+    Task SetSkippedVersionAsync(string version, CancellationToken ct);
+
     // Senders whose remote images are loaded without asking.
     Task<IReadOnlyList<string>> GetImageSendersAsync(CancellationToken ct);
     Task SetImageSenderAsync(string address, bool isAllowed, CancellationToken ct);

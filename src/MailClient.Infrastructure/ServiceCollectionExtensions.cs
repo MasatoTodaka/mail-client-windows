@@ -48,6 +48,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IMailRuleEngine, MailRuleEngine>();
         services.AddSingleton<ISenderLogoService, SenderLogoService>();
         services.AddSingleton<IUnsubscriber, Unsubscriber>();
+        services.AddSingleton<IReleaseFeed, GitHubReleaseFeed>();
 
         // IImapAccountClient wraps one connection, not shared state — resolve a fresh instance
         // per account via this factory rather than injecting the interface directly.
@@ -66,6 +67,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<BodyDownloader>();
         services.AddSingleton<OutgoingViewModel>();
         services.AddSingleton<UndoViewModel>();
+        services.AddSingleton<UpdateViewModel>();
         services.AddTransient<SearchViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<RulesViewModel>();

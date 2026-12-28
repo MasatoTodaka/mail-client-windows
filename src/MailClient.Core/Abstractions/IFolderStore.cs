@@ -4,6 +4,7 @@ namespace MailClient.Core.Abstractions;
 
 public interface IFolderStore
 {
+    Task<IReadOnlyList<MailFolder>> GetAllAsync(CancellationToken ct); // of every account
     Task<IReadOnlyList<MailFolder>> GetByAccountAsync(Guid accountId, CancellationToken ct);
     Task<MailFolder?> GetByIdAsync(Guid id, CancellationToken ct);
     Task SaveAsync(MailFolder folder, CancellationToken ct);
