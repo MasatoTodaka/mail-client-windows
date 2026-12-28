@@ -67,6 +67,8 @@ public sealed partial class MessageListViewModel : ViewModelBase
     public async Task LoadAsync(MailFolder folder)
     {
         _currentFolder = folder;
+        _limit = PageSize;
+        _isOldestLoaded = false;
         FolderDisplayName = folder.DisplayName;
         ErrorMessage = null;
         IsBusy = true;
@@ -82,6 +84,9 @@ public sealed partial class MessageListViewModel : ViewModelBase
             }
 
             var messages = await LoadPageAsync(folder);
+            if (!ReferenceEquals(_currentFolder, folder))
+                return; // another folder was opened meanwhile
+
             ApplyMessages(messages);
             _ = PrefetchLogosAsync(messages);
             await UpdateCanLoadMoreAsync(folder);
@@ -122,20 +127,29 @@ public sealed partial class MessageListViewModel : ViewModelBase
         }
     }
 
-    // Pages further back into the folder's history (SyncDepth.ExtendBackward), then reloads the
-    // list from local storage so the newly-fetched older messages appear alongside the rest.
+    // Shows one more page: from local storage as long as there is more, then from the server
+    // (SyncDepth.ExtendBackward).
     [RelayCommand]
     private async Task LoadMoreAsync()
     {
-        if (_currentFolder is null)
+        if (_currentFolder is not { } folder)
             return;
 
         ErrorMessage = null;
         IsBusy = true;
         try
         {
-            if (!IsVirtualFolder(_currentFolder))
-                await _syncService.SyncFolderAsync(_currentFolder.Id, SyncDepth.ExtendBackward, CancellationToken.None);
+            var isLocal = _hasMoreLocally;
+            _limit = Messages.Count + PageSize;
+            if (!isLocal && !IsVirtualFolder(folder))
+            {
+                var before = await _messageStore.GetMinUidAsync(folder.Id, CancellationToken.None);
+                await _syncService.SyncFolderAsync(folder.Id, SyncDepth.ExtendBackward, CancellationToken.None);
+
+                // UIDs don't have to start at 1, so only asking tells that there is nothing older.
+                if (ReferenceEquals(_currentFolder, folder))
+                    _isOldestLoaded = before == await _messageStore.GetMinUidAsync(folder.Id, CancellationToken.None);
+            }
             await RefreshCurrentAsync();
         }
         catch (Exception ex)
@@ -152,30 +166,27 @@ public sealed partial class MessageListViewModel : ViewModelBase
     // state changes made elsewhere (e.g. the reading pane) show up in the list.
     public async Task RefreshCurrentAsync()
     {
-        if (_currentFolder is null)
+        if (_currentFolder is not { } folder)
             return;
 
-        var messages = await LoadPageAsync(_currentFolder);
+        var messages = await LoadPageAsync(folder);
+        if (!ReferenceEquals(_currentFolder, folder))
+            return; // another folder was opened meanwhile
+
         ApplyMessages(messages);
         _ = PrefetchLogosAsync(messages);
-        await UpdateCanLoadMoreAsync(_currentFolder);
+        await UpdateCanLoadMoreAsync(folder);
     }
 
-    // "もっと読み込む" pages further into IMAP history (SyncDepth.ExtendBackward), which only ever
-    // makes sense for a real folder that hasn't already been synced back to its oldest message —
-    // virtual folders (フラグ付き/今日) already show every locally-known match in one page, and
-    // GetMinUidAsync returning null (no messages) or 1 (the lowest possible UID) means a real
-    // folder's history has been fully paged through.
+    // The server can only have more for a real folder not known down to its oldest message; the
+    // virtual ones (フラグ付き/今日) are made up of what is stored here.
     private async Task UpdateCanLoadMoreAsync(MailFolder folder)
     {
-        if (IsVirtualFolder(folder))
-        {
-            CanLoadMore = false;
-            return;
-        }
-
-        var minUid = await _messageStore.GetMinUidAsync(folder.Id, CancellationToken.None);
-        CanLoadMore = minUid is not null && minUid > 1;
+        var canLoadMore = _hasMoreLocally;
+        if (!canLoadMore && !IsVirtualFolder(folder) && !_isOldestLoaded)
+            canLoadMore = await _messageStore.GetMinUidAsync(folder.Id, CancellationToken.None) > 1;
+        if (ReferenceEquals(_currentFolder, folder))
+            CanLoadMore = canLoadMore;
     }
 
     // In-place diff/reconcile rather than Clear()+Add() — the ListView visually collapses to
@@ -337,8 +348,12 @@ public sealed partial class MessageListViewModel : ViewModelBase
             });
             await Task.WhenAll(fetchTasks);
 
-            if (!fetchedAddresses.IsEmpty && _currentFolder is not null)
-                ApplyMessages(await LoadPageAsync(_currentFolder), fetchedAddresses.ToHashSet());
+            if (fetchedAddresses.IsEmpty || _currentFolder is not { } folder)
+                return;
+
+            var current = await LoadPageAsync(folder);
+            if (ReferenceEquals(_currentFolder, folder))
+                ApplyMessages(current, fetchedAddresses.ToHashSet());
         }
         catch
         {
@@ -346,12 +361,23 @@ public sealed partial class MessageListViewModel : ViewModelBase
         }
     }
 
-    private Task<IReadOnlyList<MailMessage>> LoadPageAsync(MailFolder folder) => folder.SpecialUse switch
+    private int _limit = PageSize;
+    private bool _hasMoreLocally;
+    private bool _isOldestLoaded;
+
+    private async Task<IReadOnlyList<MailMessage>> LoadPageAsync(MailFolder folder)
     {
-        MailFolderSpecialUse.Flagged => _messageStore.GetFlaggedPageAsync(folder.AccountId, skip: 0, take: PageSize, CancellationToken.None),
-        MailFolderSpecialUse.Today => _messageStore.GetTodayPageAsync(folder.AccountId, skip: 0, take: PageSize, CancellationToken.None),
-        _ => _messageStore.GetPageAsync(folder.Id, skip: 0, take: PageSize, CancellationToken.None),
-    };
+        int limit = _limit, take = limit + 1; // one more, to know whether there are any
+        var messages = folder.SpecialUse switch
+        {
+            MailFolderSpecialUse.Flagged => await _messageStore.GetFlaggedPageAsync(folder.AccountId, skip: 0, take, CancellationToken.None),
+            MailFolderSpecialUse.Today => await _messageStore.GetTodayPageAsync(folder.AccountId, skip: 0, take, CancellationToken.None),
+            _ => await _messageStore.GetPageAsync(folder.Id, skip: 0, take, CancellationToken.None),
+        };
+        if (ReferenceEquals(_currentFolder, folder))
+            _hasMoreLocally = messages.Count > limit;
+        return messages.Take(limit).ToList();
+    }
 
     private static bool IsVirtualFolder(MailFolder folder) =>
         folder.SpecialUse is MailFolderSpecialUse.Flagged or MailFolderSpecialUse.Today;

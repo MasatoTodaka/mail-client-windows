@@ -1,7 +1,6 @@
-using System.Globalization;
 using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
-using Microsoft.Data.Sqlite;
+using MailClient.Data.Repositories;
 
 namespace MailClient.Data.Search;
 
@@ -54,7 +53,7 @@ public sealed class FtsSearchIndex(MailDbContext db) : ISearchIndex
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            var message = MapMessage(reader);
+            var message = MessageRepository.Map(reader);
             results.Add(new SearchResult(message, Excerpt(message, reader["fts_body"] as string ?? string.Empty, terms)));
         }
         return results;
@@ -114,44 +113,5 @@ public sealed class FtsSearchIndex(MailDbContext db) : ISearchIndex
         while (await reader.ReadAsync(ct))
             ids.Add(Guid.Parse(reader.GetString(0)));
         return ids;
-    }
-
-    private static MailMessage MapMessage(SqliteDataReader reader)
-    {
-        string? GetNullableString(string column)
-        {
-            var ordinal = reader.GetOrdinal(column);
-            return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
-        }
-
-        bool GetBool(string column) => reader.GetInt64(reader.GetOrdinal(column)) != 0;
-
-        return new MailMessage
-        {
-            Id = Guid.Parse(reader.GetString(reader.GetOrdinal("id"))),
-            AccountId = Guid.Parse(reader.GetString(reader.GetOrdinal("account_id"))),
-            FolderId = Guid.Parse(reader.GetString(reader.GetOrdinal("folder_id"))),
-            PendingServerFolderId = GetNullableString("server_folder_id") is { } serverFolderId ? Guid.Parse(serverFolderId) : null,
-            Uid = (uint)reader.GetInt64(reader.GetOrdinal("uid")),
-            MessageId = GetNullableString("message_id"),
-            InReplyTo = GetNullableString("in_reply_to"),
-            References = GetNullableString("references_header"),
-            Subject = reader.GetString(reader.GetOrdinal("subject")),
-            FromDisplay = reader.GetString(reader.GetOrdinal("from_display")),
-            FromAddress = reader.GetString(reader.GetOrdinal("from_address")),
-            ToRecipients = reader.GetString(reader.GetOrdinal("to_recipients")),
-            CcRecipients = GetNullableString("cc_recipients"),
-            Date = DateTimeOffset.Parse(reader.GetString(reader.GetOrdinal("date")), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-            Snippet = reader.GetString(reader.GetOrdinal("snippet")),
-            IsRead = GetBool("is_read"),
-            IsFlagged = GetBool("is_flagged"),
-            IsAnswered = GetBool("is_answered"),
-            IsDraft = GetBool("is_draft"),
-            HasAttachments = GetBool("has_attachments"),
-            Size = (int)reader.GetInt64(reader.GetOrdinal("size")),
-            IsBodyDownloaded = GetBool("is_body_downloaded"),
-            BodyTextPath = GetNullableString("body_text_path"),
-            BodyHtmlPath = GetNullableString("body_html_path"),
-        };
     }
 }

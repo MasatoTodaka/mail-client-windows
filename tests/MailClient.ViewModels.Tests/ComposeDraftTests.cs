@@ -144,6 +144,23 @@ public sealed class ComposeDraftTests : IDisposable
     }
 
     [Fact]
+    public async Task Bcc_AloneIsEnough_AndSurvivesADraft()
+    {
+        var viewModel = NewViewModel();
+        await viewModel.PrepareNewAsync(_first.Id);
+        viewModel.Bcc = "hidden@example.test";
+        Assert.True(viewModel.HasChanges);
+        await viewModel.SaveAndCloseAsync();
+
+        var reopened = NewViewModel();
+        reopened.Open(_drafts.Values.Single());
+        Assert.True(reopened.IsBccVisible);
+        await reopened.SendCommand.ExecuteAsync(null);
+        var payload = JsonSerializer.Deserialize<OutboxSendPayload>(Assert.Single(_queued).PayloadJson!)!;
+        Assert.Equal("hidden@example.test", Assert.Single(MimeMessage.Load(payload.EmlFilePath).Bcc.Mailboxes).Address);
+    }
+
+    [Fact]
     public async Task AMistypedAddress_IsReportedBeforeSending()
     {
         var viewModel = NewViewModel();

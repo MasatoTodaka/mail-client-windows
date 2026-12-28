@@ -22,6 +22,7 @@ public sealed class MailDbContext
         (10, "0010_recheck_uids.sql"),
         (11, "0011_compose.sql"),
         (12, "0012_trigram_search.sql"),
+        (13, "0013_reply_to.sql"),
     ];
 
     private readonly string _connectionString;

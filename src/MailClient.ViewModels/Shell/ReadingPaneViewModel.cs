@@ -356,6 +356,20 @@ public sealed partial class ReadingPaneViewModel(
         return folder.ImapFullName;
     }
 
+    // For messages stored before the reply address was. Throws if the server can't be asked.
+    public async Task EnsureReplyToAsync(MailMessage message)
+    {
+        if (message.ReplyTo is not null)
+            return;
+
+        using var client = imapClientFactory();
+        var imapFullName = await ConnectForAsync(client, message);
+        message.ReplyTo = (await client.FetchHeadersByUidAsync(imapFullName, [message.Uid], CancellationToken.None))
+            .First(h => h.Uid == message.Uid).ReplyTo ?? string.Empty;
+        await messageStore.SaveAsync(message, CancellationToken.None);
+        await client.DisconnectAsync();
+    }
+
     // Uses the stored list when there is one. Messages first opened before attachments were
     // supported have a cached body but no list, so those are looked up on the server once.
     public async Task<IReadOnlyList<MailAttachment>> GetAttachmentsAsync(MailMessage message)

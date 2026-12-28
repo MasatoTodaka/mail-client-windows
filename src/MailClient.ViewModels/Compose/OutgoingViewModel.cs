@@ -82,7 +82,7 @@ public sealed partial class OutgoingViewModel : ViewModelBase
         {
             await using var stream = File.OpenRead(EmlPath(action)!);
             var headers = await new MimeParser(stream, MimeFormat.Entity).ParseHeadersAsync();
-            return new UnsentItem(action, headers[HeaderId.Subject] ?? string.Empty, headers[HeaderId.To] ?? string.Empty);
+            return new UnsentItem(action, headers[HeaderId.Subject] ?? string.Empty, headers[HeaderId.To] ?? headers[HeaderId.Cc] ?? headers[HeaderId.Bcc] ?? string.Empty);
         }
         catch
         {
@@ -143,6 +143,7 @@ public sealed partial class OutgoingViewModel : ViewModelBase
                 AccountId = item.Action.AccountId,
                 To = string.Join("; ", message.To.Mailboxes.Select(m => m.Address)),
                 Cc = string.Join("; ", message.Cc.Mailboxes.Select(m => m.Address)),
+                Bcc = string.Join("; ", message.Bcc.Mailboxes.Select(m => m.Address)),
                 Subject = message.Subject ?? string.Empty,
                 Body = (message.TextBody ?? string.Empty).ReplaceLineEndings("\n").TrimEnd('\n'),
                 Attachments = await ExtractAttachmentsAsync(message, _appDataPaths.DraftsDirectory(id)),

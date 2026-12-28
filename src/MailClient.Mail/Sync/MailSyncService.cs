@@ -538,6 +538,7 @@ public sealed class MailSyncService(
         FromAddress = header.FromAddress,
         ToRecipients = header.ToRecipients,
         CcRecipients = header.CcRecipients,
+        ReplyTo = header.ReplyTo,
         Date = header.Date,
         Snippet = header.Snippet,
         IsRead = header.IsRead,

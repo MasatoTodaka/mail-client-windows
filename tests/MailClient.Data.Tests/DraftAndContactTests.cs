@@ -30,7 +30,7 @@ public sealed class DraftAndContactTests : IDisposable
         var drafts = new DraftRepository(db);
         var draft = new Draft
         {
-            Id = Guid.NewGuid(), AccountId = account.Id, To = "a", Cc = "b", Subject = "件名", Body = "一\n二",
+            Id = Guid.NewGuid(), AccountId = account.Id, To = "a", Cc = "b", Bcc = "c", Subject = "件名", Body = "一\n二",
             Attachments = [new("a.pdf", "application/pdf", null)], Reply = new(Guid.NewGuid(), "r@x", "q@x r@x"), UpdatedAt = DateTimeOffset.UtcNow,
         };
         await drafts.SaveAsync(draft, default);

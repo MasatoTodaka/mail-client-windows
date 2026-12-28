@@ -434,6 +434,9 @@ public sealed class ImapAccountClient : IImapAccountClient
         CcRecipients = summary.Envelope?.Cc is { Count: > 0 } cc
             ? string.Join(';', cc.Mailboxes.Select(m => m.Address))
             : null,
+        ReplyTo = summary.Envelope?.ReplyTo is { Count: > 0 } replyTo
+            ? string.Join(';', replyTo.Mailboxes.Select(m => m.Address))
+            : string.Empty,
         // IMAP INTERNALDATE reflects when the server actually received the message, which is
         // what "sort by received time" means — the Envelope's Date: header is just whatever the
         // sender's own client put there and can lag or be skewed (relays, bulk senders, clock

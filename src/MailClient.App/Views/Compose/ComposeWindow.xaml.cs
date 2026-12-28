@@ -6,6 +6,8 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 using Windows.System;
 using Windows.UI.Core;
 
@@ -27,6 +29,10 @@ public sealed partial class ComposeWindow : Window
                 Close();
         };
 
+        // Also when a text box has already turned the files down.
+        RootGrid.AddHandler(UIElement.DragOverEvent, new DragEventHandler(OnDragOver), handledEventsToo: true);
+        RootGrid.AddHandler(UIElement.DropEvent, new DragEventHandler(OnDrop), handledEventsToo: true);
+
         // Only raised for the user closing the window, not for Close().
         AppWindow.Closing += async (_, e) =>
         {
@@ -34,6 +40,45 @@ public sealed partial class ComposeWindow : Window
             await CloseAfterAskingAsync();
         };
         Closed += async (_, _) => await App.Services.GetRequiredService<OutgoingViewModel>().RefreshAsync();
+    }
+
+    private void OnShowBccClick(object sender, RoutedEventArgs e) => ViewModel.IsBccVisible = true;
+
+    private Visibility HiddenWhen(bool value) => value ? Visibility.Collapsed : Visibility.Visible;
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+            return; // e.g. text, which the text boxes deal with themselves
+
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "添付";
+        e.Handled = true;
+    }
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+            return;
+
+        e.Handled = true;
+        var deferral = e.GetDeferral();
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            var paths = items.OfType<StorageFile>().Select(f => f.Path).Where(p => p.Length > 0).ToList();
+            ViewModel.AddFiles(paths);
+            if (paths.Count < items.Count)
+                ViewModel.ErrorMessage ??= "フォルダなど、ファイルでないものは添付できません。";
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = $"添付できませんでした: {ex.Message}";
+        }
+        finally
+        {
+            deferral.Complete();
+        }
     }
 
     // For a message that isn't based on another one.

@@ -53,6 +53,12 @@ public sealed partial class ComposeViewModel(
     private string _cc = string.Empty;
 
     [ObservableProperty]
+    private string _bcc = string.Empty;
+
+    [ObservableProperty]
+    private bool _isBccVisible;
+
+    [ObservableProperty]
     private string _subject = string.Empty;
 
     [ObservableProperty]
@@ -104,10 +110,10 @@ public sealed partial class ComposeViewModel(
     public async Task PrepareAsync(ComposeMode mode, MailMessage sourceMessage, string? quotedBodyText)
     {
         var account = await accountStore.GetByIdAsync(sourceMessage.AccountId, CancellationToken.None);
-        Prepare(mode, sourceMessage, quotedBodyText, account?.Signature);
+        Prepare(mode, sourceMessage, quotedBodyText, account?.Signature, account?.EmailAddress);
     }
 
-    public void Prepare(ComposeMode mode, MailMessage sourceMessage, string? quotedBodyText, string? signature = null)
+    public void Prepare(ComposeMode mode, MailMessage sourceMessage, string? quotedBodyText, string? signature = null, string? ownAddress = null)
     {
         _accountId = sourceMessage.AccountId;
         if (mode != ComposeMode.Forward)
@@ -121,16 +127,8 @@ public sealed partial class ComposeViewModel(
         switch (mode)
         {
             case ComposeMode.Reply:
-                To = sourceMessage.FromAddress;
-                Subject = EnsurePrefix(sourceMessage.Subject, "Re: ");
-                Body = $"\n\n{quotedHeader}\n{quotedBody}";
-                break;
-
             case ComposeMode.ReplyAll:
-                To = string.Join("; ", new[] { sourceMessage.FromAddress }
-                    .Concat(SplitAddresses(sourceMessage.ToRecipients))
-                    .Concat(SplitAddresses(sourceMessage.CcRecipients))
-                    .Distinct(StringComparer.OrdinalIgnoreCase));
+                (To, Cc) = Recipients(sourceMessage, ownAddress, all: mode == ComposeMode.ReplyAll);
                 Subject = EnsurePrefix(sourceMessage.Subject, "Re: ");
                 Body = $"\n\n{quotedHeader}\n{quotedBody}";
                 break;
@@ -145,13 +143,38 @@ public sealed partial class ComposeViewModel(
         _untouched = Snapshot();
     }
 
+    private static (string To, string Cc) Recipients(MailMessage source, string? ownAddress, bool all)
+    {
+        bool IsOwn(string address) => address.Equals(ownAddress, StringComparison.OrdinalIgnoreCase);
+
+        var to = SplitAddresses(source.ToRecipients).ToList();
+        List<string> main = string.IsNullOrWhiteSpace(source.ReplyTo) ? [source.FromAddress] : SplitAddresses(source.ReplyTo).ToList();
+
+        // Following up on one's own message is meant for those who got it.
+        if (IsOwn(source.FromAddress) && to.Any(a => !IsOwn(a)))
+            main = to.Where(a => !IsOwn(a)).ToList();
+        if (!all)
+            return (Join(main), string.Empty);
+
+        // Everyone stays where they were, and nobody gets it twice.
+        var others = main.Concat(to).Where(a => !IsOwn(a)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (others.Count == 0)
+            others = main;
+        var cc = SplitAddresses(source.CcRecipients)
+            .Where(a => !IsOwn(a)).Except(others, StringComparer.OrdinalIgnoreCase);
+        return (Join(others), Join(cc));
+
+        static string Join(IEnumerable<string> addresses) => string.Join("; ", addresses);
+    }
+
     public void Open(Draft draft)
     {
         _draftId = draft.Id;
         _accountId = draft.AccountId;
         _reply = draft.Reply;
         _isOpenedDraft = _isDraftSaved = true;
-        (To, Cc, Subject, Body) = (draft.To, draft.Cc, draft.Subject, draft.Body);
+        (To, Cc, Bcc, Subject, Body) = (draft.To, draft.Cc, draft.Bcc, draft.Subject, draft.Body);
+        IsBccVisible = Bcc.Length > 0;
 
         foreach (var saved in draft.Attachments)
         {
@@ -171,12 +194,12 @@ public sealed partial class ComposeViewModel(
 
     // An edited TextBox separates lines with a bare CR, which is no change by itself.
     private string Snapshot() => string.Join('\0',
-        [To, Cc, Subject, Body.ReplaceLineEndings("\n"), .. Attachments.Select(a => a.Path ?? a.FileName)]);
+        [To, Cc, Bcc, Subject, Body.ReplaceLineEndings("\n"), .. Attachments.Select(a => a.Path ?? a.FileName)]);
 
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (e.PropertyName is nameof(To) or nameof(Cc) or nameof(Subject) or nameof(Body) or nameof(TotalAttachmentBytes))
+        if (e.PropertyName is nameof(To) or nameof(Cc) or nameof(Bcc) or nameof(Subject) or nameof(Body) or nameof(TotalAttachmentBytes))
             _ = AutoSaveAsync();
     }
 
@@ -214,6 +237,7 @@ public sealed partial class ComposeViewModel(
                 AccountId = _accountId,
                 To = To,
                 Cc = Cc,
+                Bcc = Bcc,
                 Subject = Subject,
                 Body = Body.ReplaceLineEndings("\n"),
                 Attachments = Attachments.Select(a => new DraftAttachment(a.FileName, a.ContentType, a.Path)).ToList(),
@@ -355,13 +379,14 @@ public sealed partial class ComposeViewModel(
     {
         ErrorMessage = null;
 
-        if (string.IsNullOrWhiteSpace(To))
+        var recipients = SplitAddresses(To).Concat(SplitAddresses(Cc)).Concat(SplitAddresses(Bcc)).ToList();
+        if (recipients.Count == 0)
         {
             ErrorMessage = "宛先を入力してください。";
             return;
         }
 
-        if (SplitAddresses(To).Concat(SplitAddresses(Cc)).FirstOrDefault(a => !IsAddress(a)) is { } invalid)
+        if (recipients.FirstOrDefault(a => !IsAddress(a)) is { } invalid)
         {
             ErrorMessage = $"「{invalid}」は正しいメールアドレスではありません。";
             return;
@@ -403,6 +428,9 @@ public sealed partial class ComposeViewModel(
                 mimeMessage.To.Add(MailboxAddress.Parse(address));
             foreach (var address in SplitAddresses(Cc))
                 mimeMessage.Cc.Add(MailboxAddress.Parse(address));
+            // The SMTP client leaves this header out of what it sends; only the copy in Sent has it.
+            foreach (var address in SplitAddresses(Bcc))
+                mimeMessage.Bcc.Add(MailboxAddress.Parse(address));
             mimeMessage.Subject = Subject;
             AddThreadHeaders(mimeMessage);
             var body = Body.ReplaceLineEndings("\r\n"); // an edited TextBox separates lines with a bare CR

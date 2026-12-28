@@ -425,6 +425,16 @@ public sealed partial class ReadingPaneView : UserControl
         {
             quoteError = $"元のメールの本文を取得できなかったため、引用していません: {ex.Message}";
         }
+
+        try
+        {
+            if (mode != ComposeMode.Forward)
+                await ViewModel.EnsureReplyToAsync(sourceMessage).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        catch
+        {
+            quoteError ??= "返信先の指定があるか確認できなかったため、差出人を宛先にしています。";
+        }
         finally
         {
             _isOpeningCompose = false;
