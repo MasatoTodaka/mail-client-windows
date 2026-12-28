@@ -28,6 +28,9 @@ public sealed class MailMessage : INotifyPropertyChanged
     public string? CcRecipients { get; set; }
     public string? ReplyTo { get; set; } // where replies should go, usually FromAddress; null = not known
 
+    // How to leave the mailing list (UnsubscribeLink.ToString); empty = not from one, null = not known.
+    public string? Unsubscribe { get; set; }
+
     public required DateTimeOffset Date { get; set; }
 
     // Filled in from the body the first time a message is opened. Notifies (like IsRead) so the

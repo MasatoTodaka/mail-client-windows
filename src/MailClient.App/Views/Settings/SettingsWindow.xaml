@@ -36,6 +36,24 @@
                 TextWrapping="Wrap"
                 FontSize="12" />
 
+            <StackPanel Visibility="{x:Bind AnyVisibility(ViewModel.ImageSenders.Count), Mode=OneWay}">
+                <TextBlock Text="画像を常に読み込む差出人" Margin="0,8,0,0" />
+                <ItemsControl ItemsSource="{x:Bind ViewModel.ImageSenders}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{x:Bind}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <Button Grid.Column="1" Content="解除" Tag="{x:Bind}" Click="OnRemoveImageSenderClick" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
             <TextBlock Text="検索" Style="{ThemeResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
             <ToggleSwitch Header="まだ開いていないメールの本文も検索できるようにする" IsOn="{x:Bind ViewModel.DownloadBodiesEnabled, Mode=TwoWay}" />
             <TextBlock

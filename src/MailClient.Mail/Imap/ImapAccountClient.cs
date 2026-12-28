@@ -114,6 +114,8 @@ public sealed class ImapAccountClient : IImapAccountClient
             | MessageSummaryItems.Size | MessageSummaryItems.BodyStructure | MessageSummaryItems.References
             | MessageSummaryItems.InternalDate;
 
+    private static readonly string[] ExtraHeaders = ["List-Unsubscribe", "List-Unsubscribe-Post"];
+
     public async Task<IReadOnlyList<MailMessage>> FetchHeadersAsync(
         string imapFullName, uint fromUid, uint? toUid, int maxCount, CancellationToken ct)
     {
@@ -131,7 +133,7 @@ public sealed class ImapAccountClient : IImapAccountClient
             // the newest N messages. No UID round-trip needed.
             if (folder.Count == 0)
                 return [];
-            summaries = await folder.FetchAsync(Math.Max(0, folder.Count - maxCount), -1, HeaderItems, ct);
+            summaries = await folder.FetchAsync(Math.Max(0, folder.Count - maxCount), -1, HeaderItems, ExtraHeaders, ct);
         }
         else
         {
@@ -144,7 +146,7 @@ public sealed class ImapAccountClient : IImapAccountClient
             var newest = uidsInRange.OrderByDescending(u => u.Id).Take(maxCount).ToList();
             if (newest.Count == 0)
                 return [];
-            summaries = await folder.FetchAsync(newest, HeaderItems, ct);
+            summaries = await folder.FetchAsync(newest, HeaderItems, ExtraHeaders, ct);
         }
 
         return summaries
@@ -161,7 +163,7 @@ public sealed class ImapAccountClient : IImapAccountClient
         if (!folder.IsOpen)
             await folder.OpenAsync(FolderAccess.ReadOnly, ct);
 
-        var summaries = await folder.FetchAsync(uids.Select(uid => new UniqueId(uid)).ToList(), HeaderItems, ct);
+        var summaries = await folder.FetchAsync(uids.Select(uid => new UniqueId(uid)).ToList(), HeaderItems, ExtraHeaders, ct);
         return summaries.Select(MapSummary).ToList();
     }
 
@@ -457,6 +459,8 @@ public sealed class ImapAccountClient : IImapAccountClient
         ReplyTo = summary.Envelope?.ReplyTo is { Count: > 0 } replyTo
             ? string.Join(';', replyTo.Mailboxes.Select(m => m.Address))
             : string.Empty,
+        Unsubscribe = UnsubscribeLink.FromHeaders(
+            summary.Headers?["List-Unsubscribe"], summary.Headers?["List-Unsubscribe-Post"])?.ToString() ?? string.Empty,
         // IMAP INTERNALDATE reflects when the server actually received the message, which is
         // what "sort by received time" means — the Envelope's Date: header is just whatever the
         // sender's own client put there and can lag or be skewed (relays, bulk senders, clock

@@ -81,7 +81,7 @@ public sealed partial class ComposeViewModel(
     [ObservableProperty]
     private bool _canChooseAccount;
 
-    public async Task PrepareNewAsync(Guid? accountId)
+    public async Task PrepareNewAsync(Guid? accountId, MailtoLink? link = null)
     {
         foreach (var account in await accountStore.GetAllAsync(CancellationToken.None))
             Accounts.Add(account);
@@ -89,6 +89,8 @@ public sealed partial class ComposeViewModel(
         CanChooseAccount = Accounts.Count > 1;
         if (SelectedAccount is null)
             ErrorMessage = "送信元アカウントが見つかりません。";
+        if (link is not null)
+            (To, Cc, Subject, Body) = (link.To, link.Cc, link.Subject, link.Body + Body);
         _untouched = Snapshot();
     }
 

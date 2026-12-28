@@ -73,6 +73,17 @@ public sealed class ImapAttachmentTests
     }
 
     [Fact]
+    public async Task HeadersTellHowToLeaveAMailingList()
+    {
+        using var server = new ScriptedImapServer("id@x") { WithListHeaders = true };
+        using var client = await server.ConnectAsync();
+
+        var header = Assert.Single(await client.FetchHeadersByUidAsync("INBOX", [7], default));
+
+        Assert.Equal("one-click https://x/u", header.Unsubscribe);
+    }
+
+    [Fact]
     public async Task InlineImages_AreFoundByContentId_AndUnknownIdsAreLeftOut()
     {
         using var server = new ScriptedImapServer("id@x");
@@ -211,6 +222,7 @@ public sealed class ImapAttachmentTests
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly string _messageId;
         public int Exists { get; init; } = 1;
+        public bool WithListHeaders { get; init; }
         public string? LiveUpdate { get; init; } // sent as soon as the client idles
         public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
         public string? CutOffSearch { get; init; } // answered as if nothing matched
@@ -262,6 +274,12 @@ public sealed class ImapAttachmentTests
                     await writer.WriteLineAsync(command.Contains("INBOX") ? "* LIST () \"/\" INBOX" : command.Contains("Archive") ? "* LIST () \"/\" Archive" : "* LIST (\\Noselect) \"/\" \"\"");
                 else if (command.StartsWith("EXAMINE") || command.StartsWith("SELECT"))
                     await writer.WriteLineAsync($"* {Exists} EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n* FLAGS (\\Seen)");
+                else if (command.Contains("LIST-UNSUBSCRIBE", StringComparison.OrdinalIgnoreCase) && WithListHeaders)
+                {
+                    const string headers = "List-Unsubscribe: <mailto:u@x>,\r\n <https://x/u>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\r\n";
+                    await writer.WriteLineAsync(
+                        $"* 1 FETCH (UID 7 RFC822.SIZE 1 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\") BODY[HEADER.FIELDS (REFERENCES LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST)] {{{headers.Length}}}\r\n{headers})");
+                }
                 else if (command.Contains("BODYSTRUCTURE"))
                     await writer.WriteLineAsync(
                         $"* 1 FETCH (UID 7 ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL \"<{_messageId}>\") BODYSTRUCTURE ({Structure} \"mixed\" (\"boundary\" \"m\") NIL NIL NIL))");

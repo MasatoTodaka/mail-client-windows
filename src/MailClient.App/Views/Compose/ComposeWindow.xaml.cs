@@ -97,10 +97,10 @@ public sealed partial class ComposeWindow : Window
     }
 
     // For a message that isn't based on another one.
-    public static async Task OpenNewAsync(Guid? accountId)
+    public static async Task OpenNewAsync(Guid? accountId, MailtoLink? link = null)
     {
         var viewModel = App.Services.GetRequiredService<ComposeViewModel>();
-        await viewModel.PrepareNewAsync(accountId);
+        await viewModel.PrepareNewAsync(accountId, link);
         new ComposeWindow(viewModel).Activate();
     }
 

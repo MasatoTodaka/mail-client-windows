@@ -216,6 +216,13 @@
                     </Button>
                 </Grid>
 
+                <HyperlinkButton
+                    x:Name="UnsubscribeButton"
+                    Content="このメールの配信を停止"
+                    Click="OnUnsubscribeClick"
+                    Padding="0,4"
+                    Visibility="{x:Bind AnyVisibility(ViewModel.UnsubscribeLink), Mode=OneWay}" />
+
                 <TextBlock
                     Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
                     Foreground="{ThemeResource SystemFillColorCriticalBrush}"
@@ -235,6 +242,13 @@
                 <InfoBar.ActionButton>
                     <Button Content="画像を読み込む" Command="{x:Bind ViewModel.LoadRemoteImagesCommand}" />
                 </InfoBar.ActionButton>
+                <InfoBar.Content>
+                    <HyperlinkButton
+                        Content="この差出人の画像は常に読み込む"
+                        Command="{x:Bind ViewModel.AlwaysLoadRemoteImagesCommand}"
+                        Padding="0,4"
+                        Margin="0,0,0,8" />
+                </InfoBar.Content>
             </InfoBar>
 
             <Grid Grid.Row="2">

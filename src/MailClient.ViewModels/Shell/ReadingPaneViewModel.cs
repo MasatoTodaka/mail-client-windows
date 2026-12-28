@@ -27,7 +27,9 @@ public sealed partial class ReadingPaneViewModel(
     AppDataPaths appDataPaths,
     MessageActionService messageActions,
     ISenderLogoService senderLogoService,
-    BodyIndexer bodyIndexer) : ViewModelBase
+    BodyIndexer bodyIndexer,
+    ISettingsStore settingsStore,
+    IUnsubscriber unsubscriber) : ViewModelBase
 {
     // Embedded pictures are given URLs on this made-up host (.invalid never resolves), which the
     // view answers from GetInlineImagePathAsync. Inlining them as data: URLs instead would run
@@ -94,6 +96,7 @@ public sealed partial class ReadingPaneViewModel(
         _rawHtml = null;
         _inlineImages = null;
         ShowAttachments([]);
+        UnsubscribeLink = null;
         IsBusy = true;
         try
         {
@@ -103,6 +106,9 @@ public sealed partial class ReadingPaneViewModel(
             var (textBody, htmlBody) = await loading;
 
             await EnsureSnippetAsync(message, textBody, htmlBody);
+            var areImagesAllowed = htmlBody is not null && message.FromAddress.Length > 0
+                && (await settingsStore.GetImageSendersAsync(CancellationToken.None))
+                    .Contains(message.FromAddress.Trim(), StringComparer.OrdinalIgnoreCase);
 
             // The user may have opened another message in the meantime, whose body this must
             // not replace.
@@ -112,6 +118,7 @@ public sealed partial class ReadingPaneViewModel(
                 if (htmlBody is not null)
                 {
                     IsHtml = true;
+                    RemoteImagesAllowed = areImagesAllowed;
                     ApplyHtmlRendering();
                 }
                 else
@@ -140,6 +147,7 @@ public sealed partial class ReadingPaneViewModel(
         // Last, because it may need the network even when the body was cached, and a slow or
         // missing connection shouldn't hold up the read state above.
         await LoadAttachmentsAsync(message);
+        await LoadUnsubscribeLinkAsync(message);
     }
 
     [RelayCommand]
@@ -148,6 +156,61 @@ public sealed partial class ReadingPaneViewModel(
         RemoteImagesAllowed = true;
         ApplyHtmlRendering();
     }
+
+    // From now on, without asking.
+    [RelayCommand]
+    private async Task AlwaysLoadRemoteImagesAsync()
+    {
+        if (SelectedMessage is not { FromAddress.Length: > 0 } message)
+            return;
+
+        LoadRemoteImages();
+        try
+        {
+            await settingsStore.SetImageSenderAsync(message.FromAddress, true, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"設定を保存できませんでした: {ex.Message}";
+        }
+    }
+
+    // How to leave the mailing list the open message is from; null = there is no (known) way.
+    [ObservableProperty]
+    private UnsubscribeLink? _unsubscribeLink;
+
+    private async Task LoadUnsubscribeLinkAsync(MailMessage message)
+    {
+        try
+        {
+            if (message.Unsubscribe is null)
+                await LoadMissingHeadersAsync(message);
+            if (ReferenceEquals(SelectedMessage, message))
+                UnsubscribeLink = UnsubscribeLink.Parse(message.Unsubscribe);
+        }
+        catch
+        {
+            // Tried again the next time it is opened.
+        }
+    }
+
+    public async Task<bool> UnsubscribeAsync(UnsubscribeLink link)
+    {
+        ErrorMessage = null;
+        try
+        {
+            await unsubscriber.UnsubscribeAsync(new Uri(link.Address), CancellationToken.None);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"配信停止を申し込めませんでした: {ex.Message}";
+            return false;
+        }
+    }
+
+    // What to warn about before opening a link of the open message; null = nothing.
+    public string? FindLinkProblem(Uri link) => LinkInspector.FindProblem(_rawHtml, link);
 
     [RelayCommand]
     private async Task ToggleFlagAsync()
@@ -335,15 +398,18 @@ public sealed partial class ReadingPaneViewModel(
     }
 
     // For messages stored before the reply address was. Throws if the server can't be asked.
-    public async Task EnsureReplyToAsync(MailMessage message)
-    {
-        if (message.ReplyTo is not null)
-            return;
+    public Task EnsureReplyToAsync(MailMessage message) =>
+        message.ReplyTo is null ? LoadMissingHeadersAsync(message) : Task.CompletedTask;
 
+    // What a message loaded by an earlier version of this app doesn't have.
+    private async Task LoadMissingHeadersAsync(MailMessage message)
+    {
         using var client = imapClientFactory();
         var imapFullName = await ConnectForAsync(client, message);
-        message.ReplyTo = (await client.FetchHeadersByUidAsync(imapFullName, [message.Uid], CancellationToken.None))
-            .First(h => h.Uid == message.Uid).ReplyTo ?? string.Empty;
+        var header = (await client.FetchHeadersByUidAsync(imapFullName, [message.Uid], CancellationToken.None))
+            .First(h => h.Uid == message.Uid);
+        message.ReplyTo = header.ReplyTo ?? string.Empty;
+        message.Unsubscribe = header.Unsubscribe ?? string.Empty;
         await messageStore.SaveAsync(message, CancellationToken.None);
         await client.DisconnectAsync();
     }

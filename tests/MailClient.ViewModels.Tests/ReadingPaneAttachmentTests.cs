@@ -21,6 +21,8 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
     private Dictionary<string, byte[]> _inlineImages = [];
     private List<string> _requestedContentIds = [];
     private TaskCompletionSource<MessageBody>? _body;
+    private readonly List<string> _imageSenders = [];
+    private readonly List<Uri> _unsubscribed = [];
     private int _connections;
     private Exception? _connectError;
     private Exception? _downloadError;
@@ -35,7 +37,7 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
         _message = new MailMessage
         {
             Id = Guid.NewGuid(), AccountId = Guid.NewGuid(), FolderId = Guid.NewGuid(), Uid = 1,
-            Subject = "", FromDisplay = "", FromAddress = "", ToRecipients = "", Date = DateTimeOffset.UtcNow,
+            Subject = "", FromDisplay = "", FromAddress = "", ToRecipients = "", Unsubscribe = "", Date = DateTimeOffset.UtcNow,
             Snippet = "body", IsRead = true, IsBodyDownloaded = true, BodyTextPath = bodyPath,
         };
         _pdf = new MailAttachment
@@ -91,7 +93,18 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
             messages, attachments, folders, accounts, Stub.Of<ICredentialStore>((_, _) => "password"), () => imap,
             new AppDataPaths(_root),
             new MessageActionService(messages, folders, new FakeOutboxStore(), new FakeOutboxProcessor(), new FakeMailSyncService()),
-            new FakeSenderLogoService(), new BodyIndexer(messages, Stub.Of<ISearchIndex>((_, _) => Task.CompletedTask)));
+            new FakeSenderLogoService(), new BodyIndexer(messages, Stub.Of<ISearchIndex>((_, _) => Task.CompletedTask)),
+            Stub.Of<ISettingsStore>((method, args) =>
+            {
+                if (method == "SetImageSenderAsync")
+                    _imageSenders.Add((string)args[0]!);
+                return method == "GetImageSendersAsync" ? Task.FromResult<IReadOnlyList<string>>(_imageSenders) : Task.CompletedTask;
+            }),
+            Stub.Of<IUnsubscriber>((_, args) =>
+            {
+                _unsubscribed.Add((Uri)args[0]!);
+                return Task.CompletedTask;
+            }));
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
@@ -119,6 +132,66 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
         Assert.Contains("&lt;script&gt;", page);
         Assert.DoesNotContain("<script>", page);
         Assert.DoesNotContain("<i>", page);
+    }
+
+    [Theory]
+    [InlineData("<mailto:u@x>, <https://x/u?a=1,2>", "List-Unsubscribe=One-Click", "https://x/u?a=1,2", true)]
+    [InlineData("<https://x/u>,\r\n <mailto:u@x?subject=bye>", null, "mailto:u@x?subject=bye", false)]
+    [InlineData("<http://x/very/\r\n long>", "List-Unsubscribe=One-Click", "http://x/very/long", false)]
+    [InlineData("<javascript:alert(1)>", null, null, false)]
+    [InlineData(null, "List-Unsubscribe=One-Click", null, false)]
+    public async Task MailingLists_OfferAWayOut(string? header, string? post, string? address, bool isOneClick)
+    {
+        var link = UnsubscribeLink.FromHeaders(header, post);
+        Assert.Equal(address is null ? null : new UnsubscribeLink(address, isOneClick), link);
+
+        _message.Unsubscribe = link?.ToString() ?? "";
+        File.WriteAllText(_message.BodyHtmlPath = Path.Combine(_root, "body.html"), "x");
+        await _viewModel.LoadAsync(_message);
+        Assert.Equal(link, _viewModel.UnsubscribeLink);
+        if (isOneClick)
+        {
+            Assert.True(await _viewModel.UnsubscribeAsync(link!));
+            Assert.Equal(address, _unsubscribed.Single().AbsoluteUri);
+        }
+    }
+
+    [Fact]
+    public async Task ASenderCanBeTrustedWithImages()
+    {
+        _message.FromAddress = "News@x";
+        File.WriteAllText(_message.BodyHtmlPath = Path.Combine(_root, "body.html"), "<img src='https://x/a.png'>");
+        await _viewModel.LoadAsync(_message);
+        Assert.True(_viewModel.HasBlockedRemoteImages);
+        await _viewModel.AlwaysLoadRemoteImagesCommand.ExecuteAsync(null);
+        Assert.False(_viewModel.HasBlockedRemoteImages);
+
+        _message.FromAddress = "news@X";
+        await _viewModel.LoadAsync(_message);
+        Assert.False(_viewModel.HasBlockedRemoteImages);
+        Assert.Contains("https://x/a.png", _viewModel.HtmlBody);
+        _message.FromAddress = "other@x";
+        await _viewModel.LoadAsync(_message);
+        Assert.True(_viewModel.HasBlockedRemoteImages);
+    }
+
+    [Theory]
+    [InlineData("<div style=\"background:url('https://t.x/a')\">")]
+    [InlineData("<div style=\"background:url(&quot;https://t.x/a&quot;)\">")]
+    [InlineData("<table background='http://t.x/a'>")]
+    [InlineData("<style>@import 'https://t.x/a';</style>")]
+    [InlineData("<style>p{background:url( //t.x/a )}</style><p>x")]
+    [InlineData("<img srcset='https://t.x/a 2x'>")]
+    [InlineData("<img src='//t.x/a'>")]
+    [InlineData("<video poster='https://t.x/a'></video>")]
+    [InlineData("<svg><image xlink:href='https://t.x/a'/></svg>")]
+    public async Task EveryKindOfRemoteContent_IsNoticed(string html)
+    {
+        File.WriteAllText(_message.BodyHtmlPath = Path.Combine(_root, "body.html"), html);
+        await _viewModel.LoadAsync(_message);
+        Assert.True(_viewModel.HasBlockedRemoteImages);
+        Assert.Contains("default-src 'none'", _viewModel.HtmlBody);
+        Assert.DoesNotContain("https: ", _viewModel.HtmlBody);
     }
 
     [Fact]
@@ -224,7 +297,7 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
         var slow = new MailMessage
         {
             Id = Guid.NewGuid(), AccountId = _message.AccountId, FolderId = _message.FolderId, Uid = 2,
-            Subject = "", FromDisplay = "", FromAddress = "", ToRecipients = "", Date = DateTimeOffset.UtcNow, IsRead = true,
+            Subject = "", FromDisplay = "", FromAddress = "", ToRecipients = "", Unsubscribe = "", Date = DateTimeOffset.UtcNow, IsRead = true,
         };
         _body = new();
 

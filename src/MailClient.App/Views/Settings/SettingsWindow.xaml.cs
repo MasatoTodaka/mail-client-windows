@@ -41,6 +41,14 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
+    private Visibility AnyVisibility(int count) => count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    private void OnRemoveImageSenderClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string address })
+            ViewModel.RemoveImageSenderCommand.Execute(address);
+    }
+
     private async void OnEditAccountClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: Account account })
