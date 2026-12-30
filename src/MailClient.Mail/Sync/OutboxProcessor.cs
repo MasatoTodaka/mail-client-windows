@@ -382,48 +382,34 @@ public sealed class OutboxProcessor(
         await smtpSender.SendAsync(account, smtpPassword, mimeBytes, ct);
 
         // At once, as the message must never go out again, not even if the app ends right here. What is
-        // left to do is queued on its own.
-        await outboxStore.MarkSucceededAsync(action.Id, CancellationToken.None);
+        // left to do takes its place on the queue, so a failure of that is no reason to send again either.
+        var rest = new List<OutboxAction>();
+        var keepsCopy = account.SignIn != SignInMethod.Password; // Google and Microsoft: ours would make it two
+        if (!keepsCopy)
+            rest.Add(FollowUp(OutboxActionType.Append, messageId: null, action.PayloadJson));
+        if (payload.AnswersMessageId is { } answered)
+            rest.Add(FollowUp(OutboxActionType.MarkAnswered, answered, payloadJson: null));
+        await outboxStore.ReplaceAsync(action.Id, rest, CancellationToken.None);
+        followUps.AddRange(rest);
+
         MessageSent?.Invoke(this, EventArgs.Empty);
-
-        // Best-effort: the message is delivered, so nothing below may turn into a retry of all this.
-        try
-        {
-            // Google and Microsoft file a copy in Sent themselves, which would make it two.
-            if (account.SignIn == SignInMethod.Password)
-                await EnqueueFollowUpAsync(OutboxActionType.Append, messageId: null, action.PayloadJson);
-            else
-                TryDelete(payload.EmlFilePath);
-        }
-        catch
-        {
+        if (keepsCopy)
             TryDelete(payload.EmlFilePath);
-        }
-
-        // Best-effort for the same reason.
         try
         {
-            if (payload.AnswersMessageId is { } messageId && await messageStore.GetByIdAsync(messageId, ct) is not null)
-            {
+            if (payload.AnswersMessageId is { } messageId)
                 await messageStore.SetAnsweredAsync(messageId, ct);
-                await EnqueueFollowUpAsync(OutboxActionType.MarkAnswered, messageId, payloadJson: null);
-            }
         }
         catch
         {
-            // Ignored — see comment above.
+            // Only the mark in the list. The message is delivered, so this must not count as a failure.
         }
 
-        async Task EnqueueFollowUpAsync(OutboxActionType type, Guid? messageId, string? payloadJson)
+        OutboxAction FollowUp(OutboxActionType type, Guid? messageId, string? payloadJson) => new()
         {
-            var followUp = new OutboxAction
-            {
-                Id = Guid.NewGuid(), AccountId = account.Id, Type = type,
-                MessageId = messageId, PayloadJson = payloadJson, CreatedAt = DateTimeOffset.UtcNow,
-            };
-            await outboxStore.EnqueueAsync(followUp, ct);
-            followUps.Add(followUp);
-        }
+            Id = Guid.NewGuid(), AccountId = account.Id, Type = type,
+            MessageId = messageId, PayloadJson = payloadJson, CreatedAt = DateTimeOffset.UtcNow,
+        };
     }
 
     private async Task AppendToSentAsync(IImapAccountClient client, Guid accountId, byte[] mimeBytes, CancellationToken ct)
