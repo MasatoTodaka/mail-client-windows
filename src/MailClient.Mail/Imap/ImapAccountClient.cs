@@ -444,11 +444,30 @@ public sealed class ImapAccountClient(IAccessTokenSource? tokens = null) : IImap
         return (folder.FullName, folder.DirectorySeparator);
     }
 
+    public async Task<bool> FolderExistsAsync(string imapFullName, CancellationToken ct)
+    {
+        try
+        {
+            var attributes = (await _client.GetFolderAsync(imapFullName, ct)).Attributes;
+            return (attributes & (FolderAttributes.NonExistent | FolderAttributes.NoSelect)) == 0;
+        }
+        catch (FolderNotFoundException)
+        {
+            return false;
+        }
+    }
+
     public async Task DeleteFolderAsync(string imapFullName, string trashFullName, CancellationToken ct)
     {
         var folder = await _client.GetFolderAsync(imapFullName, ct);
         if ((await folder.GetSubfoldersAsync(false, ct)).Any())
             throw new InvalidOperationException("中に別のフォルダがあるため削除できません。先に中のフォルダを削除してください。");
+
+        if (_client.Capabilities.HasFlag(ImapCapabilities.GMailExt1))
+        {
+            await folder.DeleteAsync(ct);
+            return;
+        }
 
         var trash = await _client.GetFolderAsync(trashFullName, ct);
         await folder.OpenAsync(FolderAccess.ReadWrite, ct);

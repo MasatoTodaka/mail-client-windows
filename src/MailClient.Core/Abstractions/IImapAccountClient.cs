@@ -72,7 +72,10 @@ public interface IImapAccountClient : IDisposable
     // Returns the new path, and what separates its parts.
     Task<(string FullName, char Separator)> RenameFolderAsync(string imapFullName, string newName, CancellationToken ct);
 
-    // Moves its messages to the trash first. Throws if there are other folders in it.
+    Task<bool> FolderExistsAsync(string imapFullName, CancellationToken ct);
+
+    // Moves its messages to the trash first, except on Gmail: folders are labels there, so that would
+    // take the messages out of the inbox and everywhere else. Throws if there are other folders in it.
     Task DeleteFolderAsync(string imapFullName, string trashFullName, CancellationToken ct);
     Task AppendAsync(string imapFullName, byte[] mimeMessage, CancellationToken ct);
 }

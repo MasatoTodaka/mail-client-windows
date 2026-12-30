@@ -72,6 +72,8 @@ public sealed class ProviderSignIn(ICredentialStore credentialStore, ISettingsSt
             if (_refused.TryGetValue(account.Id, out var refused) && refused == signInToken)
                 throw new SignInRequiredException(SignInAgain);
 
+            // Checked first: not having one says nothing about the token.
+            await GetClientIdAsync(account.SignIn, ct);
             JsonElement answer;
             try
             {

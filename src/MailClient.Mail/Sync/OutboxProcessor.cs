@@ -4,6 +4,7 @@ using MailClient.Core.Abstractions;
 using MailClient.Core.Events;
 using MailClient.Core.Models;
 using MailKit;
+using MailKit.Net.Imap;
 
 namespace MailClient.Mail.Sync;
 
@@ -162,12 +163,12 @@ public sealed class OutboxProcessor(
             try
             {
                 if (isSend)
-                    await ApplySendMessageAsync(isConnected ? client : null, account, action, followUps, ct);
-                else
-                    await ApplyAsync(client, action, ct);
+                {
+                    await ApplySendMessageAsync(account, action, followUps, ct);
+                    continue;
+                }
+                await ApplyAsync(client, action, ct);
                 await outboxStore.MarkSucceededAsync(action.Id, ct);
-                if (isSend)
-                    MessageSent?.Invoke(this, EventArgs.Empty);
             }
             catch (Exception ex) when (isSend)
             {
@@ -241,10 +242,17 @@ public sealed class OutboxProcessor(
                 break;
 
             case OutboxActionType.Append:
-                // The copy for Sent of a message that went out while the IMAP server was unreachable.
+                // The copy for Sent of a message that went out.
                 if (ReadPayload(action) is { } copy && File.Exists(copy.EmlFilePath))
                 {
-                    await AppendToSentAsync(client, action.AccountId, await File.ReadAllBytesAsync(copy.EmlFilePath, ct), ct);
+                    try
+                    {
+                        await AppendToSentAsync(client, action.AccountId, await File.ReadAllBytesAsync(copy.EmlFilePath, ct), ct);
+                    }
+                    catch (Exception ex) when (ex is ImapCommandException or FolderNotFoundException)
+                    {
+                        // Refused, which won't change by trying again.
+                    }
                     TryDelete(copy.EmlFilePath);
                 }
                 break;
@@ -359,9 +367,9 @@ public sealed class OutboxProcessor(
         }
     }
 
-    // client: null if the IMAP server can't be reached.
+    // Removes the action itself. What needs the IMAP server is left to followUps.
     private async Task ApplySendMessageAsync(
-        IImapAccountClient? client, Account account, OutboxAction action, List<OutboxAction> followUps, CancellationToken ct)
+        Account account, OutboxAction action, List<OutboxAction> followUps, CancellationToken ct)
     {
         var payload = ReadPayload(action) ?? throw new InvalidOperationException("送信内容を読み取れません。");
         if (!File.Exists(payload.EmlFilePath))
@@ -373,25 +381,19 @@ public sealed class OutboxProcessor(
         var mimeBytes = await File.ReadAllBytesAsync(payload.EmlFilePath, ct);
         await smtpSender.SendAsync(account, smtpPassword, mimeBytes, ct);
 
-        // Best-effort: file a copy in Sent (later, if the IMAP server is unreachable). The message is already delivered at this point, so a
-        // missing Sent folder or a server that refuses the APPEND must not turn into a retry
-        // (which would resend the message) — swallow and move on.
+        // At once, as the message must never go out again, not even if the app ends right here. What is
+        // left to do is queued on its own.
+        await outboxStore.MarkSucceededAsync(action.Id, CancellationToken.None);
+        MessageSent?.Invoke(this, EventArgs.Empty);
+
+        // Best-effort: the message is delivered, so nothing below may turn into a retry of all this.
         try
         {
-            if (account.SignIn != SignInMethod.Password)
-            {
-                // Google and Microsoft do this themselves, which would make it two.
-                TryDelete(payload.EmlFilePath);
-            }
-            else if (client is not null)
-            {
-                await AppendToSentAsync(client, account.Id, mimeBytes, ct);
-                TryDelete(payload.EmlFilePath);
-            }
-            else
-            {
+            // Google and Microsoft file a copy in Sent themselves, which would make it two.
+            if (account.SignIn == SignInMethod.Password)
                 await EnqueueFollowUpAsync(OutboxActionType.Append, messageId: null, action.PayloadJson);
-            }
+            else
+                TryDelete(payload.EmlFilePath);
         }
         catch
         {

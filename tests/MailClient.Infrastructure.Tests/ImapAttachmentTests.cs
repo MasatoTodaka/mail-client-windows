@@ -231,6 +231,26 @@ public sealed class ImapAttachmentTests
     }
 
     [Fact]
+    public async Task DeletingAGmailLabel_LeavesItsMessagesAlone()
+    {
+        using var server = new ScriptedImapServer("id@x") { IsGmail = true };
+        using var client = await server.ConnectAsync();
+        await client.DeleteFolderAsync("Archive", "INBOX", default);
+
+        Assert.Equal("DELETE Archive", server.Commands.Last().Replace("\"", ""));
+        Assert.DoesNotContain(server.Commands, c => c.Contains("MOVE") || c.Contains("STORE") || c.Contains("EXPUNGE"));
+    }
+
+    [Fact]
+    public async Task Folders_AreFoundOrNot()
+    {
+        using var server = new ScriptedImapServer("id@x");
+        using var client = await server.ConnectAsync();
+        Assert.True(await client.FolderExistsAsync("Archive", default));
+        Assert.False(await client.FolderExistsAsync("Gone", default));
+    }
+
+    [Fact]
     public async Task Folders_AreCreatedAndRenamed()
     {
         using var server = new ScriptedImapServer("id@x");
@@ -257,6 +277,8 @@ public sealed class ImapAttachmentTests
         private readonly string _messageId;
         public int Exists { get; init; } = 1;
         public bool HasSubfolder { get; init; }
+        public bool IsGmail { get; init; }
+        private string Extensions => $"{(LiveUpdate is null ? "" : " IDLE")}{(IsGmail ? " X-GM-EXT-1" : "")}";
         public bool IgnoresMoves { get; init; }
         public bool WithListHeaders { get; init; }
         public string? LiveUpdate { get; init; } // sent as soon as the client idles
@@ -292,7 +314,7 @@ public sealed class ImapAttachmentTests
             using var tcp = await _listener.AcceptTcpClientAsync();
             using var reader = new StreamReader(tcp.GetStream(), Encoding.ASCII);
             using var writer = new StreamWriter(tcp.GetStream(), new ASCIIEncoding()) { AutoFlush = true, NewLine = "\r\n" };
-            await writer.WriteLineAsync($"* OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS{(LiveUpdate is null ? "" : " IDLE")}] ready");
+            await writer.WriteLineAsync($"* OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS{Extensions}] ready");
 
             while (await reader.ReadLineAsync() is { } line)
             {
@@ -305,7 +327,7 @@ public sealed class ImapAttachmentTests
                     await reader.ReadLineAsync(); // DONE
                 }
                 if (command.StartsWith("CAPABILITY"))
-                    await writer.WriteLineAsync($"* CAPABILITY IMAP4rev1 MOVE UIDPLUS{(LiveUpdate is null ? "" : " IDLE")}");
+                    await writer.WriteLineAsync($"* CAPABILITY IMAP4rev1 MOVE UIDPLUS{Extensions}");
                 else if (command.StartsWith("LIST") && command.Contains('%'))
                 {
                     if (HasSubfolder)
@@ -313,6 +335,9 @@ public sealed class ImapAttachmentTests
                 }
                 else if (command.StartsWith("LIST") && command.EndsWith("New"))
                     await writer.WriteLineAsync("* LIST () \"/\" New");
+                else if (command.StartsWith("LIST") && command.Contains("Gone"))
+                {
+                }
                 else if (command.StartsWith("LIST"))
                     await writer.WriteLineAsync(command.Contains("INBOX") ? "* LIST () \"/\" INBOX" : command.Contains("Archive") ? "* LIST () \"/\" Archive" : "* LIST (\\Noselect) \"/\" \"\"");
                 else if (command.StartsWith("EXAMINE") || command.StartsWith("SELECT"))

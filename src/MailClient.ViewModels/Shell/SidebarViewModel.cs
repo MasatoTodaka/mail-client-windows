@@ -127,6 +127,7 @@ public sealed partial class SidebarViewModel : ViewModelBase
             using var client = _imapClientFactory();
             await client.ConnectAsync(node.Account, password, CancellationToken.None);
             var remoteFolders = await client.ListFoldersAsync(CancellationToken.None);
+            var notice = await ForgetMissingFoldersAsync(client, node.Account.Id, remoteFolders);
             await client.DisconnectAsync();
 
             var reconciled = new List<MailFolder>();
@@ -176,6 +177,7 @@ public sealed partial class SidebarViewModel : ViewModelBase
             foreach (var folder in reconciled.OrderBy(f => f.SortOrder).ThenBy(f => f.DisplayName, StringComparer.Ordinal))
                 node.Folders.Add(folder);
             RecalculateUnread(node);
+            node.ErrorMessage = notice;
 
             // Fire-and-forget: warms up INBOX so it's ready by the time the user clicks it.
             // MessageListViewModel syncs on-demand too, so a race here just means a redundant sync.
@@ -212,6 +214,32 @@ public sealed partial class SidebarViewModel : ViewModelBase
         {
             node.IsConnecting = false;
         }
+    }
+
+    private async Task<string?> ForgetMissingFoldersAsync(IImapAccountClient client, Guid accountId, IReadOnlyList<MailFolder> remoteFolders)
+    {
+        try
+        {
+            var forgotten = await _folderManager.ForgetMissingAsync(client, accountId, remoteFolders, CancellationToken.None);
+            return forgotten.Count == 0 ? null
+                : $"サーバーからなくなったフォルダへの仕分けルールを削除しました: {string.Join("、", forgotten.Select(f => f.DisplayName))}";
+        }
+        catch
+        {
+            return null; // Only tidying up, so the next connection will do.
+        }
+    }
+
+    // What becomes of the messages in it.
+    public string DescribeDeletion(MailFolder folder)
+    {
+        var account = NodeOf(folder).Account;
+        var isGmail = account.SignIn == SignInMethod.Google
+            || account.ImapHost.EndsWith("gmail.com", StringComparison.OrdinalIgnoreCase)
+            || account.ImapHost.EndsWith("googlemail.com", StringComparison.OrdinalIgnoreCase);
+        return (isGmail
+            ? "Gmail ではフォルダ（ラベル）だけを削除します。中のメールは「すべてのメール」などに残ります。"
+            : "フォルダの中のメールはゴミ箱へ移動します。") + "このフォルダへ移動する仕分けルールも削除します。";
     }
 
     // Keeps the folder's local identity (and any sync-state already recorded for it) stable
