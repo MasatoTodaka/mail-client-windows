@@ -54,6 +54,15 @@
                 </ItemsControl>
             </StackPanel>
 
+            <TextBlock Text="メールの作成" Style="{ThemeResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
+            <ToggleSwitch Header="返信・転送で、元のメールの書式（表・色・画像）を残して引用する" IsOn="{x:Bind ViewModel.QuoteFormattingEnabled, Mode=TwoWay}" />
+            <TextBlock
+                Text="外部から読み込む画像は引用に含めません。オフにすると、文字だけを引用します。"
+                Foreground="{ThemeResource TextSecondaryBrush}"
+                TextWrapping="Wrap"
+                FontSize="12" />
+            <Button Content="定型文を管理..." Click="OnManageTemplatesClick" HorizontalAlignment="Left" Margin="0,8,0,0" />
+
             <TextBlock Text="検索" Style="{ThemeResource SubtitleTextBlockStyle}" Margin="0,16,0,0" />
             <ToggleSwitch Header="まだ開いていないメールの本文も検索できるようにする" IsOn="{x:Bind ViewModel.DownloadBodiesEnabled, Mode=TwoWay}" />
             <TextBlock

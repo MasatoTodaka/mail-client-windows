@@ -29,6 +29,7 @@ public sealed class MailDbContext
         (17, "0017_rules_and_schedule.sql"),
         (18, "0018_formatted_drafts.sql"),
         (19, "0019_sign_in.sql"),
+        (20, "0020_templates.sql"),
     ];
 
     private readonly string _connectionString;

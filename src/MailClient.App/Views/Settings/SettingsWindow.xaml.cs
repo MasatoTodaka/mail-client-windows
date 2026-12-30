@@ -90,6 +90,9 @@ public sealed partial class SettingsWindow : Window
             await ViewModel.SetSignatureAsync(account, box.Text.ReplaceLineEndings("\n"));
     }
 
+    private void OnManageTemplatesClick(object sender, RoutedEventArgs e) =>
+        new Compose.TemplatesWindow(App.Services.GetRequiredService<ViewModels.Compose.TemplatesViewModel>()).Activate();
+
     private void OnManageRulesClick(object sender, RoutedEventArgs e)
     {
         var rulesViewModel = App.Services.GetRequiredService<RulesViewModel>();

@@ -35,6 +35,16 @@ public sealed partial class ComposeWindow : Window
             Close();
         };
 
+        ViewModel.ConfirmWithoutAttachment = async () => await new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "添付を忘れていませんか？",
+            Content = "本文に「添付」とありますが、ファイルが添付されていません。",
+            PrimaryButtonText = "このまま送信",
+            CloseButtonText = "戻る",
+            DefaultButton = ContentDialogButton.Close,
+        }.ShowAsync() == ContentDialogResult.Primary;
+
         if (ViewModel.IsFormatted)
             ShowEditor();
 
@@ -94,6 +104,52 @@ public sealed partial class ComposeWindow : Window
         catch (Exception ex)
         {
             ViewModel.ErrorMessage = $"書式をなくせませんでした: {ex.Message}";
+        }
+    }
+
+    private async void OnTemplatesClick(object sender, RoutedEventArgs e)
+    {
+        var templates = App.Services.GetRequiredService<TemplatesViewModel>();
+        await templates.LoadAsync();
+        if (templates.ErrorMessage is { } error)
+        {
+            ViewModel.ErrorMessage = error;
+            return;
+        }
+
+        var menu = new MenuFlyout();
+        foreach (var template in templates.Templates)
+        {
+            var item = new MenuFlyoutItem { Text = template.Name };
+            item.Click += async (_, _) => await InsertAsync(template.Text);
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count > 0)
+            menu.Items.Add(new MenuFlyoutSeparator());
+        var manage = new MenuFlyoutItem { Text = "定型文を管理..." };
+        manage.Click += (_, _) => new TemplatesWindow(templates).Activate();
+        menu.Items.Add(manage);
+        menu.ShowAt((FrameworkElement)sender);
+    }
+
+    private async Task InsertAsync(string text)
+    {
+        try
+        {
+            if (_editor is { } editor)
+            {
+                await editor.InsertAsync(text);
+                return;
+            }
+
+            var end = BodyBox.SelectionStart + text.Length;
+            BodyBox.SelectedText = text;
+            BodyBox.Focus(FocusState.Programmatic);
+            BodyBox.Select(end, 0);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ErrorMessage = $"定型文を入れられませんでした: {ex.Message}";
         }
     }
 

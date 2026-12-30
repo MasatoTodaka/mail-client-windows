@@ -597,11 +597,13 @@ public sealed partial class ReadingPaneView : UserControl
             return;
 
         string? quotedBody = null;
+        string? quotedHtml = null;
         string? quoteError = null;
         _isOpeningCompose = true;
         try
         {
             quotedBody = await ViewModel.GetQuotableBodyAsync();
+            quotedHtml = await ViewModel.GetQuotableHtmlAsync();
         }
         catch (Exception ex)
         {
@@ -623,7 +625,7 @@ public sealed partial class ReadingPaneView : UserControl
         }
 
         var composeViewModel = App.Services.GetRequiredService<ComposeViewModel>();
-        await composeViewModel.PrepareAsync(mode, sourceMessage, quotedBody);
+        await composeViewModel.PrepareAsync(mode, sourceMessage, quotedBody, quotedHtml);
         composeViewModel.ErrorMessage = quoteError;
         if (mode == ComposeMode.Forward)
             _ = composeViewModel.AddForwardedAttachmentsAsync(

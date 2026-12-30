@@ -15,6 +15,26 @@ public sealed class DraftAndContactTests : IDisposable
     }
 
     [Fact]
+    public async Task TemplatesRoundTrip()
+    {
+        var db = new MailDbContext(_path);
+        await db.MigrateAsync();
+        var templates = new TemplateRepository(db);
+        var (first, second) = (new MessageTemplate(Guid.NewGuid(), "a", "一\n二"), new MessageTemplate(Guid.NewGuid(), "b", "三"));
+        await templates.SaveAsync(second, default);
+        await templates.SaveAsync(first with { Text = "x" }, default);
+        await templates.SaveAsync(first, default);
+        Assert.Equal([first, second], await templates.GetAllAsync(default));
+        await templates.DeleteAsync(first.Id, default);
+        Assert.Equal([second], await templates.GetAllAsync(default));
+
+        var settings = new SettingsRepository(db);
+        Assert.True(await settings.GetQuoteFormattingEnabledAsync(default));
+        await settings.SetQuoteFormattingEnabledAsync(false, default);
+        Assert.False(await settings.GetQuoteFormattingEnabledAsync(default));
+    }
+
+    [Fact]
     public async Task DraftsRoundTrip_AndContactsComeFromMail()
     {
         var db = new MailDbContext(_path);

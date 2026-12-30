@@ -93,6 +93,17 @@ public sealed partial class RichTextEditor : Grid
             _webView?.CoreWebView2.PostWebMessageAsString(html);
     }
 
+    // At the cursor.
+    public async Task InsertAsync(string text)
+    {
+        if (!_isReady || _webView is not { } webView)
+            throw new InvalidOperationException("編集画面の準備ができていません。");
+
+        webView.Focus(FocusState.Programmatic);
+        // As JSON it is a harmless JavaScript literal, too.
+        await webView.CoreWebView2.ExecuteScriptAsync($"insert({JsonSerializer.Serialize(RichText.FromText(text, string.Empty))})");
+    }
+
     private void OnMessage(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
         const string changed = "changed:";
