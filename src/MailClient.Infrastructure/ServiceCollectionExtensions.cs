@@ -42,6 +42,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IOutboxProcessor, OutboxProcessor>();
         services.AddSingleton<IFolderManager, FolderManager>();
         services.AddSingleton<IDraftStore, DraftRepository>();
+        services.AddSingleton<ITemplateStore, TemplateRepository>();
         services.AddSingleton<IContactStore, ContactRepository>();
         services.AddSingleton(sp => new ProviderSignIn(sp.GetRequiredService<ICredentialStore>(), sp.GetRequiredService<ISettingsStore>()));
         services.AddSingleton<IAccessTokenSource>(sp => sp.GetRequiredService<ProviderSignIn>());
@@ -77,6 +78,7 @@ public static class ServiceCollectionExtensions
         services.AddTransient<SearchViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<RulesViewModel>();
+        services.AddTransient<TemplatesViewModel>();
 
         // ICredentialStore / INotificationService are Windows-only; registered by MailClient.App itself.
 

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MailClient.Core;
@@ -179,19 +180,24 @@ public sealed partial class ComposeViewModel(
     private static string SignatureBlock(string? signature) =>
         string.IsNullOrWhiteSpace(signature) ? string.Empty : $"\n\n{signature.ReplaceLineEndings("\n").TrimEnd()}";
 
-    public async Task PrepareAsync(ComposeMode mode, MailMessage sourceMessage, string? quotedBodyText)
+    public async Task PrepareAsync(ComposeMode mode, MailMessage sourceMessage, string? quotedBodyText, string? quotedHtml = null)
     {
         var account = await accountStore.GetByIdAsync(sourceMessage.AccountId, CancellationToken.None);
-        Prepare(mode, sourceMessage, quotedBodyText, account?.Signature, account?.EmailAddress);
+        Prepare(mode, sourceMessage, quotedBodyText, account?.Signature, account?.EmailAddress, quotedHtml);
     }
 
-    public void Prepare(ComposeMode mode, MailMessage sourceMessage, string? quotedBodyText, string? signature = null, string? ownAddress = null)
+    // quotedHtml: the same with its formatting, see QuotedHtml. null = write without formatting.
+    public void Prepare(
+        ComposeMode mode, MailMessage sourceMessage, string? quotedBodyText, string? signature = null, string? ownAddress = null,
+        string? quotedHtml = null)
     {
         _accountId = sourceMessage.AccountId;
         if (mode != ComposeMode.Forward)
             _reply = new ReplyContext(sourceMessage.Id, sourceMessage.MessageId, sourceMessage.References);
 
-        var quotedHeader = $"{sourceMessage.FromDisplay} ({sourceMessage.Date:yyyy/MM/dd HH:mm}) wrote:";
+        var lead = mode == ComposeMode.Forward
+            ? $"\n\n{ForwardLine}\nFrom: {sourceMessage.FromDisplay} <{sourceMessage.FromAddress}>\nSubject: {sourceMessage.Subject}\n"
+            : $"\n\n{sourceMessage.FromDisplay} ({sourceMessage.Date:yyyy/MM/dd HH:mm}) wrote:";
         var quotedBody = string.Join(
             '\n',
             (quotedBodyText ?? string.Empty).Split('\n').Select(line => $"> {line}"));
@@ -202,18 +208,26 @@ public sealed partial class ComposeViewModel(
             case ComposeMode.ReplyAll:
                 (To, Cc) = Recipients(sourceMessage, ownAddress, all: mode == ComposeMode.ReplyAll);
                 Subject = EnsurePrefix(sourceMessage.Subject, "Re: ");
-                Body = $"\n\n{quotedHeader}\n{quotedBody}";
+                Body = $"{lead}\n{quotedBody}";
                 break;
 
             case ComposeMode.Forward:
                 To = string.Empty;
                 Subject = EnsurePrefix(sourceMessage.Subject, "Fwd: ");
-                Body = $"\n\n--- Forwarded message ---\nFrom: {sourceMessage.FromDisplay} <{sourceMessage.FromAddress}>\nSubject: {sourceMessage.Subject}\n\n{quotedBodyText}";
+                Body = $"{lead}\n{quotedBodyText}";
                 break;
         }
         Body = SignatureBlock(signature) + Body;
+        if (quotedHtml is not null)
+        {
+            HtmlBody = RichText.FromText(SignatureBlock(signature) + lead, string.Empty) + (mode == ComposeMode.Forward
+                ? quotedHtml
+                : $"<blockquote style=\"margin:0 0 0 4px;padding-left:10px;border-left:2px solid #bbb;color:inherit\">{quotedHtml}</blockquote>");
+        }
         _untouched = Snapshot();
     }
+
+    private const string ForwardLine = "--- Forwarded message ---";
 
     private static (string To, string Cc) Recipients(MailMessage source, string? ownAddress, bool all)
     {
@@ -523,6 +537,10 @@ public sealed partial class ComposeViewModel(
                 ErrorMessage = $"「{failed.FileName}」は取得できていないため送信できません。添付から外すか、もう一度転送してください。";
                 return;
             }
+            if (attachments.Count == 0 && ConfirmWithoutAttachment is { } confirm
+                && MentionsAttachment(await GetTextAsync(), account.Signature) && !await confirm())
+                return;
+
             var html = HtmlBody;
             if (attachments.Sum(a => a.Size) + (html is null ? 0 : RichText.PictureBytes(html)) > MaxAttachmentBytes)
             {
@@ -587,6 +605,21 @@ public sealed partial class ComposeViewModel(
             IsBusy = false;
         }
     }
+
+    // Asks the user whether to send a message that speaks of an attachment without having one.
+    public Func<Task<bool>>? ConfirmWithoutAttachment { get; set; }
+
+    // Only going by what the user wrote, not by what is quoted or always there.
+    private static bool MentionsAttachment(string text, string? signature)
+    {
+        var lines = text.Split('\n').TakeWhile(l => l.TrimEnd() != ForwardLine)
+            .Where(l => !l.StartsWith('>') && !l.TrimEnd().EndsWith(") wrote:", StringComparison.Ordinal))
+            .Except((signature ?? string.Empty).ReplaceLineEndings("\n").Split('\n'));
+        return lines.Any(l => AttachmentWord().IsMatch(l));
+    }
+
+    [GeneratedRegex(@"添付|\battach(?:ed|ments?|ing)?\b", RegexOptions.IgnoreCase)]
+    private static partial Regex AttachmentWord();
 
     private static bool IsAddress(string text) =>
         MailboxAddress.TryParse(text, out var mailbox) && mailbox.Address.Contains('@');

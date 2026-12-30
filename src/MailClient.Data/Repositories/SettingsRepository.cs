@@ -41,6 +41,11 @@ public sealed class SettingsRepository(MailDbContext db) : ISettingsStore
     public Task SetDownloadBodiesEnabledAsync(bool enabled, CancellationToken ct) =>
         SetAsync("download_bodies_enabled", enabled ? "1" : "0", ct);
 
+    public async Task<bool> GetQuoteFormattingEnabledAsync(CancellationToken ct) => await GetAsync("quote_formatting_enabled", ct) != "0";
+
+    public Task SetQuoteFormattingEnabledAsync(bool enabled, CancellationToken ct) =>
+        SetAsync("quote_formatting_enabled", enabled ? "1" : "0", ct);
+
     public async Task<bool> GetConversationViewAsync(CancellationToken ct) => await GetAsync("conversation_view", ct) == "1";
 
     public Task SetConversationViewAsync(bool enabled, CancellationToken ct) =>

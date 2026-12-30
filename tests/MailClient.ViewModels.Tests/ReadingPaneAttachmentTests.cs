@@ -98,6 +98,8 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
             {
                 if (method == "SetImageSenderAsync")
                     _imageSenders.Add((string)args[0]!);
+                if (method == "GetQuoteFormattingEnabledAsync")
+                    return Task.FromResult(_quoteFormatting);
                 return method == "GetImageSendersAsync" ? Task.FromResult<IReadOnlyList<string>>(_imageSenders) : Task.CompletedTask;
             }),
             Stub.Of<IUnsubscriber>((_, args) =>
@@ -326,6 +328,21 @@ public sealed class ReadingPaneAttachmentTests : IDisposable
         await load;
 
         Assert.Equal("a\n\nb", await quote);
+    }
+
+    private bool _quoteFormatting = true;
+
+    [Fact]
+    public async Task QuotableHtml_BringsItsPictures_UnlessTurnedOff()
+    {
+        _message.IsBodyDownloaded = false;
+        _body = new();
+        _body.SetResult(new MessageBody(null, "<p>a</p><img src=\"cid:logo@x\">", new Dictionary<string, byte[]> { ["logo@x"] = [0x89, 0x50, 0x4E, 0x47] }));
+        await _viewModel.LoadAsync(_message);
+
+        Assert.Equal("<div><p>a</p><img src=\"data:image/png;base64,iVBORw==\"></div>", await _viewModel.GetQuotableHtmlAsync());
+        _quoteFormatting = false;
+        Assert.Null(await _viewModel.GetQuotableHtmlAsync());
     }
 
     [Fact]

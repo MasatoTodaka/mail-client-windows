@@ -8,6 +8,7 @@ using MailClient.Core.Abstractions;
 using MailClient.Core.Models;
 using MailClient.Core.Text;
 using MailClient.ViewModels.Common;
+using MailClient.ViewModels.Compose;
 using MailClient.ViewModels.Search;
 
 namespace MailClient.ViewModels.Shell;
@@ -82,6 +83,31 @@ public sealed partial class ReadingPaneViewModel(
         var (text, html) = await loading;
         var quotable = await Task.Run(() => HtmlToText.Convert(html));
         return quotable.Length > 0 ? quotable : (text ?? string.Empty).ReplaceLineEndings("\n").TrimEnd();
+    }
+
+    // The same with its formatting. null = it has none, or the user doesn't want it.
+    public async Task<string?> GetQuotableHtmlAsync()
+    {
+        if (_body is not { } loading || SelectedMessage is not { } message)
+            return null;
+
+        try
+        {
+            if (!await settingsStore.GetQuoteFormattingEnabledAsync(CancellationToken.None) || (await loading).Html is not { } html)
+                return null;
+
+            // Pictures that are still being downloaded by then are left out.
+            var deadline = Task.Delay(TimeSpan.FromSeconds(10));
+            return await Task.Run(() => QuotedHtml.CreateAsync(html, async contentId =>
+            {
+                var path = GetInlineImagePathAsync($"{InlineImageBaseUrl}{message.Id:N}/{InlineImageFileName(contentId)}");
+                return await Task.WhenAny(path, deadline) == path && await path is { } file ? await File.ReadAllBytesAsync(file) : null;
+            }));
+        }
+        catch
+        {
+            return null; // the text will do, and reports what's wrong
+        }
     }
 
     public async Task LoadAsync(MailMessage message)

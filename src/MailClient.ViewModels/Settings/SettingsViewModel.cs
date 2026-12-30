@@ -23,6 +23,7 @@ public sealed partial class SettingsViewModel(
     private bool _isLoadingOtpAutoCopyEnabled;
     private bool _isLoadingShowSenderLogosEnabled;
     private bool _isLoadingDownloadBodiesEnabled;
+    private bool _isLoadingQuoteFormattingEnabled;
     private bool _isLoadingUpdateCheckEnabled;
 
     public ObservableCollection<Account> Accounts { get; } = [];
@@ -40,6 +41,9 @@ public sealed partial class SettingsViewModel(
 
     [ObservableProperty]
     private bool _showSenderLogosEnabled;
+
+    [ObservableProperty]
+    private bool _quoteFormattingEnabled = true;
 
     [ObservableProperty]
     private bool _downloadBodiesEnabled = true;
@@ -134,6 +138,10 @@ public sealed partial class SettingsViewModel(
         ShowSenderLogosEnabled = await settingsStore.GetShowSenderLogosEnabledAsync(CancellationToken.None);
         _isLoadingShowSenderLogosEnabled = false;
 
+        _isLoadingQuoteFormattingEnabled = true;
+        QuoteFormattingEnabled = await settingsStore.GetQuoteFormattingEnabledAsync(CancellationToken.None);
+        _isLoadingQuoteFormattingEnabled = false;
+
         _isLoadingDownloadBodiesEnabled = true;
         DownloadBodiesEnabled = await settingsStore.GetDownloadBodiesEnabledAsync(CancellationToken.None);
         _isLoadingDownloadBodiesEnabled = false;
@@ -219,6 +227,12 @@ public sealed partial class SettingsViewModel(
             return;
 
         _ = settingsStore.SetOtpAutoCopyEnabledAsync(value, CancellationToken.None);
+    }
+
+    partial void OnQuoteFormattingEnabledChanged(bool value)
+    {
+        if (!_isLoadingQuoteFormattingEnabled)
+            _ = settingsStore.SetQuoteFormattingEnabledAsync(value, CancellationToken.None);
     }
 
     partial void OnDownloadBodiesEnabledChanged(bool value)

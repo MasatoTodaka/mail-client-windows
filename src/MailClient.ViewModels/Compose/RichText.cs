@@ -27,7 +27,7 @@ public static partial class RichText
     ];
 
     private static readonly HashSet<string> AllowedAttributes =
-        ["alt", "title", "width", "height", "color", "face", "size", "align", "valign", "colspan", "rowspan", "border", "cellpadding", "cellspacing", "start"];
+        ["alt", "title", "bgcolor", "width", "height", "color", "face", "size", "align", "valign", "colspan", "rowspan", "border", "cellpadding", "cellspacing", "start"];
 
     // The signature is marked, if the text ends in it, so that it can be replaced later.
     public static string FromText(string text, string signature)
@@ -131,10 +131,12 @@ public static partial class RichText
             "class" => node.Name == "div" && value == SignatureClass,
             "src" => node.Name == "img", // see above
             "href" => node.Name == "a" && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto",
-            "style" => !UnwantedCss().IsMatch(value),
+            "style" => IsWantedCss(value),
             _ => AllowedAttributes.Contains(attribute.Name),
         };
     }
+
+    internal static bool IsWantedCss(string css) => !UnwantedCss().IsMatch(css);
 
     // How much the pictures in it add to a message.
     public static long PictureBytes(string html) => ImageData().Matches(html).Sum(m => (long)m.Groups[2].Length) * 3 / 4;

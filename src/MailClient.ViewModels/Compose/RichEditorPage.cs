@@ -4,7 +4,7 @@ namespace MailClient.ViewModels.Compose;
 
 // The page a message is written in when it has formatting. To the app it says "ready", "send",
 // "files" (with the files dropped) and "changed:" followed by the content. The app posts the
-// content to show, and calls take() for the latest: null = nothing was changed.
+// content to show, and calls take() for the latest (null = nothing was changed) and insert(html).
 public static class RichEditorPage
 {
     public static string Create(bool isDark)
@@ -115,6 +115,13 @@ public static class RichEditorPage
             const link = linkAt(getSelection().anchorNode);
             if (link && getSelection().isCollapsed)
                 getSelection().selectAllChildren(link);
+        };
+        // Called by the app: puts it where the cursor is or was, or at the start.
+        window.insert = html => {
+            $('link').hidden = true;
+            if (!editor.contains(getSelection().anchorNode))
+                restore();
+            run('insertHTML', html);
         };
         const setLink = () => {
             let address = $('address').value.trim();

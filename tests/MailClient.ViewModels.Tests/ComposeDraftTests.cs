@@ -130,6 +130,129 @@ public sealed class ComposeDraftTests : IDisposable
         Assert.Equal("", RichText.Clean("<img src=\"data:image/svg+xml;base64,AAAA\">"));
     }
 
+    private static Task<string?> Quote(string html) => QuotedHtml.CreateAsync(html, _ => Task.FromResult<byte[]?>(null));
+
+    [Theory]
+    // Style sheets: by weight, then order, and the element's own on top.
+    [InlineData("<style>.a{color:red;margin:0} p{color:blue;font-weight:bold} #i{margin:1px}</style><p class='x a' id=i style='color:green'>t</p>",
+        "<div><p id style=\"font-weight:bold;margin:1px;color:green\">t</p></div>")]
+    [InlineData("<style>p{color:red !important}</style><p style='color:green'>t</p>", "<div><p style=\"color:red !important\">t</p></div>")]
+    [InlineData("<style>/*x*/@import 'a';@media print{p{color:red}} p,td{color:blue}</style><p>t</p>", "<div><p style=\"color:blue\">t</p></div>")]
+    [InlineData("<style>.h{display:none}</style><div class=h>secret</div><p>t</p>", "<div><p>t</p></div>")]
+    // Only what's harmful goes, not everything next to it.
+    [InlineData("<p style=\"color:red;background:url('//x/a;b.png');position:fixed\">t</p>", "<div><p style=\"color:red\">t</p></div>")]
+    // Pictures from elsewhere, also hidden in other ways.
+    [InlineData("<p>t<img src='https://x.test/p.gif'><img src='//x.test/p.gif' alt='A &amp; B' srcset='//x.test/q.gif'></p>", "<div><p>tA &amp; B</p></div>")]
+    [InlineData("<html><head><title>no</title></head><body bgcolor='#eee' text=black style='margin:0' onload='x()'><center><table bgcolor=red><tr><td>t</table></center></body></html>",
+        "<div style=\"background-color:#eee;color:black;margin:0\"><div align=\"center\"><table bgcolor=red><tr><td>t</td></tr></table></div></div>")]
+    [InlineData("<section>a</section><custom><i>b</i>c<u>d</u></custom>", "<div><div>a</div><i>b</i>c<u>d</u></div>")]
+    [InlineData("<img src='https://x.test/p.gif'>", null)]
+    [InlineData("<script>x()</script>", null)]
+    public async Task AQuote_KeepsHowItLooked(string html, string? expected) =>
+        Assert.Equal(expected?.Replace("<p id ", "<p "), (await Quote(html))?.Replace('\'', '"'));
+
+    [Fact]
+    public async Task AFormattedReply_QuotesTheOriginal_WithoutTheUserHavingChangedAnything()
+    {
+        var viewModel = NewViewModel();
+        await viewModel.PrepareAsync(ComposeMode.Reply, Source(), "t", "<div><p style=\"color:red\">t</p></div>");
+        Assert.True(viewModel.IsFormatted);
+        Assert.False(viewModel.HasChanges);
+        Assert.StartsWith("<div><br></div><div><br></div><div>山田</div>", viewModel.HtmlBody);
+        Assert.EndsWith(" wrote:</div><blockquote style=\"margin:0 0 0 4px;padding-left:10px;border-left:2px solid #bbb;color:inherit\"><div><p style=\"color:red\">t</p></div></blockquote>", viewModel.HtmlBody);
+        Assert.Equal(viewModel.HtmlBody, RichText.Clean(viewModel.HtmlBody!));
+
+        await viewModel.StopFormattingAsync();
+        Assert.EndsWith("wrote:\n\n> t", viewModel.Body);
+
+        var forward = NewViewModel();
+        await forward.PrepareAsync(ComposeMode.Forward, Source(), "t", "<div>t</div>");
+        Assert.EndsWith("<div>Subject: hi</div><div><br></div><div>t</div>", forward.HtmlBody);
+    }
+
+    [Theory]
+    [InlineData("資料を添付します", false, true)]
+    [InlineData("Please see the attached file", true, true)]
+    [InlineData("了解しました", false, false)]
+    [InlineData("I am attached-free", false, true)]
+    [InlineData("reattachable", false, false)]
+    public async Task AMissingAttachment_IsAskedAbout(string text, bool formatted, bool expected)
+    {
+        // Neither what is quoted nor the signature counts.
+        _first.Signature = "添付ファイルは暗号化しています";
+        foreach (var mode in new[] { ComposeMode.Reply, ComposeMode.Forward })
+        {
+            var viewModel = NewViewModel();
+            await viewModel.PrepareAsync(mode, Source(), "添付をご覧ください", formatted ? "<div>添付をご覧ください</div>" : null);
+            viewModel.To = "a@example.test";
+            if (formatted)
+                viewModel.HtmlBody = $"<div>{text}</div>{viewModel.HtmlBody}";
+            else
+                viewModel.Body = (text + viewModel.Body).Replace('\n', '\r'); // as the text box has it
+            var (asked, answer) = (0, false);
+            viewModel.ConfirmWithoutAttachment = () => { asked++; return Task.FromResult(answer); };
+
+            _queued.Clear();
+            await viewModel.SendCommand.ExecuteAsync(null);
+            Assert.Equal((expected ? 1 : 0, !expected), (asked, viewModel.IsQueued));
+            if (!expected)
+                continue;
+
+            answer = true;
+            await viewModel.ScheduleCommand.ExecuteAsync(DateTimeOffset.Now.AddHours(1));
+            Assert.Equal((2, true), (asked, viewModel.IsQueued));
+            Assert.Single(_queued);
+        }
+    }
+
+    [Fact]
+    public async Task AnAttachment_NeedsNoQuestion()
+    {
+        var path = Path.Combine(_root, "a.txt");
+        File.WriteAllText(path, "x");
+        var viewModel = NewViewModel();
+        await viewModel.PrepareNewAsync(_first.Id);
+        (viewModel.To, viewModel.Body) = ("a@example.test", "添付します");
+        viewModel.AddFiles([path]);
+        viewModel.ConfirmWithoutAttachment = () => throw new InvalidOperationException();
+        await viewModel.SendCommand.ExecuteAsync(null);
+        Assert.True(viewModel.IsQueued);
+    }
+
+    [Fact]
+    public async Task Templates_AreWrittenChangedAndDeleted()
+    {
+        var saved = new Dictionary<Guid, MessageTemplate>();
+        var viewModel = new TemplatesViewModel(Stub.Of<ITemplateStore>((method, args) =>
+        {
+            if (method == "SaveAsync")
+                saved[((MessageTemplate)args[0]!).Id] = (MessageTemplate)args[0]!;
+            else if (method == "DeleteAsync")
+                saved.Remove((Guid)args[0]!);
+            else
+                return Task.FromResult<IReadOnlyList<MessageTemplate>>(saved.Values.ToList());
+            return Task.CompletedTask;
+        }));
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.NotNull(viewModel.ErrorMessage);
+
+        (viewModel.Name, viewModel.Text) = (" お礼 ", "ありがとう\rございます\r");
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        var template = Assert.Single(viewModel.Templates);
+        Assert.Equal(("お礼", "ありがとう\nございます", "", null), (template.Name, template.Text, viewModel.Name, viewModel.ErrorMessage));
+
+        viewModel.Edit(template);
+        viewModel.Text = "b";
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(template with { Text = "b" }, Assert.Single(viewModel.Templates));
+        Assert.False(viewModel.IsEditing);
+
+        viewModel.Edit(viewModel.Templates[0]);
+        await viewModel.DeleteAsync(viewModel.Templates[0]);
+        Assert.Empty(viewModel.Templates);
+        Assert.Equal((false, ""), (viewModel.IsEditing, viewModel.Name));
+    }
+
     [Fact]
     public async Task ATimeToSendAt_CanBeChosen()
     {

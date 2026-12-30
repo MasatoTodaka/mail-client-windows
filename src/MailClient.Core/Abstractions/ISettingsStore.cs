@@ -23,6 +23,10 @@ public interface ISettingsStore
     Task<bool> GetDownloadBodiesEnabledAsync(CancellationToken ct);
     Task SetDownloadBodiesEnabledAsync(bool enabled, CancellationToken ct);
 
+    // Whether replying to or forwarding an HTML message keeps its formatting. Default: on.
+    Task<bool> GetQuoteFormattingEnabledAsync(CancellationToken ct);
+    Task SetQuoteFormattingEnabledAsync(bool enabled, CancellationToken ct);
+
     // Whether the message list shows one row per conversation. Default: off.
     Task<bool> GetConversationViewAsync(CancellationToken ct);
     Task SetConversationViewAsync(bool enabled, CancellationToken ct);
