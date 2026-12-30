@@ -17,6 +17,7 @@ public sealed class ProviderSignInTests
     private readonly List<Dictionary<string, string>> _requests = [];
     private Func<Dictionary<string, string>, (HttpStatusCode, string)> _answer = _ => (HttpStatusCode.OK, "{}");
     private readonly ProviderSignIn _signIn;
+    private bool _hasClientId = true;
 
     private static readonly Account Account = new()
     {
@@ -32,7 +33,7 @@ public sealed class ProviderSignInTests
                 _tokens[(Guid)args[0]!] = (string)args[1]!;
             return method.Name == "GetSignInToken" ? _tokens.GetValueOrDefault((Guid)args[0]!) : null;
         }),
-        Stub.Of<ISettingsStore>((_, args) => Task.FromResult<string?>($"client-{args[0]}")),
+        Stub.Of<ISettingsStore>((_, args) => Task.FromResult<string?>(_hasClientId ? $"client-{args[0]}" : null)),
         new Handler(this));
 
     private sealed class Handler(ProviderSignInTests test) : HttpMessageHandler
@@ -124,6 +125,17 @@ public sealed class ProviderSignInTests
         Assert.Equal("a2", await _signIn.GetAccessTokenAsync(Account, default)); // about to expire
         Assert.Equal("a3", await _signIn.GetAccessTokenAsync(Account, default));
         Assert.Equal(["r1", "r2", "r3"], _requests.Select(r => r["refresh_token"]));
+    }
+
+    [Fact]
+    public async Task AMissingClientId_DoesNotSpoilTheSignIn()
+    {
+        _tokens[Account.Id] = "t";
+        _answer = _ => (HttpStatusCode.OK, """{"access_token":"a","expires_in":3600}""");
+        _hasClientId = false;
+        await Assert.ThrowsAsync<SignInRequiredException>(() => _signIn.GetAccessTokenAsync(Account, default));
+        _hasClientId = true;
+        Assert.Equal("a", await _signIn.GetAccessTokenAsync(Account, default));
     }
 
     [Fact]

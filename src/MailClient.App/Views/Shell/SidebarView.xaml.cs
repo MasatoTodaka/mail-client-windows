@@ -93,7 +93,7 @@ public sealed partial class SidebarView : UserControl
                 Title = $"「{folder.DisplayName}」を削除しますか？",
                 Content = new TextBlock
                 {
-                    Text = "フォルダの中のメールはゴミ箱へ移動します。このフォルダへ移動する仕分けルールも削除します。",
+                    Text = ViewModel.DescribeDeletion(folder),
                     TextWrapping = TextWrapping.Wrap,
                 },
                 PrimaryButtonText = "削除",

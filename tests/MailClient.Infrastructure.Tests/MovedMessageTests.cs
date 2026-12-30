@@ -69,7 +69,8 @@ public sealed class MovedMessageTests : IAsyncLifetime
     }
 
     private FolderManager NewFolderManager() => new(
-        new AccountRepository(_db), _folders, _messages, Stub.Of<ICredentialStore>((_, _) => "p"), _processor, _server.CreateClient);
+        new AccountRepository(_db), _folders, _messages, new MailRuleRepository(_db), Stub.Of<ICredentialStore>((_, _) => "p"), _processor,
+        _server.CreateClient);
 
     [Fact]
     public async Task ARenamedFolder_KeepsItsMessages_AndTakesThoseInsideAlong()
@@ -106,6 +107,31 @@ public sealed class MovedMessageTests : IAsyncLifetime
 
         Assert.Null(await _folders.GetByIdAsync(project.Id, default));
         Assert.Contains("p", (await _messages.GetPageAsync(_trash.Id, 0, 10, default)).Select(m => m.MessageId));
+    }
+
+    [Fact]
+    public async Task FoldersGoneFromTheServer_AreForgotten_ButNoMessageWithThem()
+    {
+        var gone = await AddFolderAsync("Gone", MailFolderSpecialUse.None);
+        _server.Add("Unlisted", "u");
+        var unlisted = await AddFolderAsync("Unlisted", MailFolderSpecialUse.None);
+        var today = new MailFolder { Id = Guid.NewGuid(), AccountId = _account.Id, DisplayName = "t", SpecialUse = MailFolderSpecialUse.Today };
+        await _folders.SaveAsync(today, default);
+        var rules = new MailRuleRepository(_db);
+        foreach (var target in new[] { gone, _archive })
+            await rules.SaveAsync(new MailRule { Id = Guid.NewGuid(), AccountId = _account.Id, SubjectContains = "x", TargetFolderId = target.Id }, default);
+        var moved = await LocalAsync("target");
+        await _messages.MoveAsync(moved.Id, gone.Id, default); // the server doesn't know yet
+
+        var forgotten = await NewFolderManager().ForgetMissingAsync(_server.CreateClient(), _account.Id, [_inbox, _archive, _trash], default);
+
+        Assert.Equal(gone.Id, Assert.Single(forgotten).Id);
+        Assert.Null(await _folders.GetByIdAsync(gone.Id, default));
+        Assert.NotNull(await _folders.GetByIdAsync(unlisted.Id, default));
+        Assert.NotNull(await _folders.GetByIdAsync(today.Id, default));
+        Assert.Equal(_archive.Id, Assert.Single(await rules.GetByAccountAsync(_account.Id, default)).TargetFolderId);
+        var message = await LocalAsync("target");
+        Assert.Equal((moved.Id, _inbox.Id, _inbox.Id), (message.Id, message.FolderId, message.ServerFolderId));
     }
 
     [Fact]
@@ -866,6 +892,8 @@ public sealed class MovedMessageTests : IAsyncLifetime
                     return Task.FromResult(
                         (ByUid(wanted.Uid) is { } same && same.MessageId == wanted.MessageId ? same
                             : _folders[(string)args[0]!].LastOrDefault(e => e.MessageId == wanted.MessageId))?.Uid);
+                case "FolderExistsAsync":
+                    return Task.FromResult(_folders.ContainsKey((string)args[0]!));
                 case "RenameFolderAsync":
                     _folders[(string)args[1]!] = _folders[(string)args[0]!];
                     _nextUid[(string)args[1]!] = _nextUid[(string)args[0]!];

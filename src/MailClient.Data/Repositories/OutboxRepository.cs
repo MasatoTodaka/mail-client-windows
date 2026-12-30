@@ -14,7 +14,28 @@ public sealed class OutboxRepository(MailDbContext db) : IOutboxStore
     {
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
+        await InsertAsync(connection, transaction: null, action, ct);
+    }
+
+    public async Task ReplaceAsync(Guid actionId, IReadOnlyList<OutboxAction> followUps, CancellationToken ct)
+    {
+        await using var connection = db.CreateConnection();
+        await connection.OpenAsync(ct);
+        await using var transaction = connection.BeginTransaction();
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM outbox_actions WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", actionId.ToString());
+        await command.ExecuteNonQueryAsync(ct);
+        foreach (var followUp in followUps)
+            await InsertAsync(connection, transaction, followUp, ct);
+        transaction.Commit();
+    }
+
+    private static async Task InsertAsync(SqliteConnection connection, SqliteTransaction? transaction, OutboxAction action, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO outbox_actions (
                 id, account_id, type, message_id, target_folder_id, payload_json,

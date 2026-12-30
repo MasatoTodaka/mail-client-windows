@@ -20,7 +20,7 @@ public interface IFolderStore
     // Follows a renaming on the server, which gives the folders inside it a new path as well.
     Task RenameAsync(MailFolder folder, string newFullName, char separator, string newDisplayName, CancellationToken ct);
 
-    // Together with its messages.
+    // Together with its messages, except those the server has yet to move here: they go back.
     Task DeleteAsync(Guid folderId, CancellationToken ct);
 
     // Persists a new display order for a set of sibling folders (e.g. after a sidebar drag

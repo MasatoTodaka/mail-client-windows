@@ -57,7 +57,8 @@ public sealed class OutboxProcessorTests : IDisposable
     }
 
     private async Task<(OutboxProcessor, OutboxRepository, MessageRepository, Account, MailMessage)> CreateAsync(
-        ISmtpSender smtp, Func<bool> isImapReachable, List<string> imapCalls, SignInMethod signIn = SignInMethod.Password)
+        ISmtpSender smtp, Func<bool> isImapReachable, List<string> imapCalls, SignInMethod signIn = SignInMethod.Password,
+        Func<Task>? append = null)
     {
         var db = new MailDbContext(Path.Combine(_root, "test.db"));
         await db.MigrateAsync();
@@ -104,6 +105,8 @@ public sealed class OutboxProcessorTests : IDisposable
                 if (method.Name is "MarkAnsweredAsync" or "AppendAsync")
                     lock (imapCalls)
                         imapCalls.Add($"{method.Name} {args[0]}");
+                if (method.Name == "AppendAsync" && append is not null)
+                    return append();
                 return method.ReturnType == typeof(Task<uint?>) ? Task.FromResult<uint?>(5)
                     : method.ReturnType == typeof(void) ? null
                     : Task.CompletedTask;
@@ -245,6 +248,34 @@ public sealed class OutboxProcessorTests : IDisposable
 
         await ScheduleAsync(DateTimeOffset.UtcNow.AddDays(-1));
         await outgoing.ResumeAsync();
+        Assert.Equal(1, smtp.Attempts);
+    }
+
+    [Fact]
+    public async Task ASentMessage_IsOffTheQueue_BeforeItsCopyIsFiled()
+    {
+        List<string> calls = [];
+        var smtp = new Sender(_ => null);
+        OutboxRepository? store = null;
+        Guid accountId = default;
+        List<OutboxActionType> queued = [];
+        var isRefused = false;
+        var (processor, outbox, _, account, _) = await CreateAsync(smtp, () => true, calls, append: async () =>
+        {
+            queued.AddRange((await store!.GetPendingAsync(accountId, default)).Select(a => a.Type));
+            throw isRefused ? new MailKit.FolderNotFoundException("Sent") : new IOException("connection lost");
+        });
+        (store, accountId) = (outbox, account.Id);
+
+        await processor.ProcessAsync(account.Id, default);
+        Assert.DoesNotContain(OutboxActionType.SendMessage, queued);
+        Assert.Equal(OutboxActionType.Append, Assert.Single(await outbox.GetPendingAsync(account.Id, default)).Type);
+        Assert.True(File.Exists(Path.Combine(_root, "a.eml"))); // for the next try
+
+        isRefused = true;
+        await processor.ProcessAsync(account.Id, default);
+        Assert.Empty(await outbox.GetPendingAsync(account.Id, default));
+        Assert.False(File.Exists(Path.Combine(_root, "a.eml")));
         Assert.Equal(1, smtp.Attempts);
     }
 

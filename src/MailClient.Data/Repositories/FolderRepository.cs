@@ -145,9 +145,16 @@ public sealed class FolderRepository(MailDbContext db) : IFolderStore
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM folders WHERE id = $id;";
+        command.CommandText = """
+            UPDATE messages SET folder_id = server_folder_id, server_folder_id = NULL
+            WHERE folder_id = $id AND server_folder_id IS NOT NULL;
+            DELETE FROM folders WHERE id = $id;
+            """;
+        await using var transaction = connection.BeginTransaction();
+        command.Transaction = transaction;
         command.Parameters.AddWithValue("$id", folderId.ToString());
         await command.ExecuteNonQueryAsync(ct);
+        transaction.Commit();
     }
 
     public async Task ReorderAsync(IReadOnlyList<Guid> orderedFolderIds, CancellationToken ct)

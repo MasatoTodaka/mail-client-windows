@@ -82,6 +82,7 @@ internal sealed class FakeUiDispatcher : IUiDispatcher
 
 internal sealed class FakeOutboxStore : IOutboxStore
 {
+    public Task ReplaceAsync(Guid actionId, IReadOnlyList<OutboxAction> followUps, CancellationToken ct) => throw new NotImplementedException();
     public Task UnblockAsync(Guid actionId, CancellationToken ct) => throw new NotImplementedException();
     public Task<IReadOnlyList<OutboxAction>> GetUnsentAsync(CancellationToken ct) => throw new NotImplementedException();
     public Task EnqueueAsync(OutboxAction action, CancellationToken ct) => throw new NotImplementedException();
